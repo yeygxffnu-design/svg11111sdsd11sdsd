@@ -1,0 +1,178 @@
+{
+  "entities": {
+    "PlatformSetting": {
+      "title": "PlatformSetting",
+      "description": "Global platform configuration and branding settings",
+      "type": "object",
+      "properties": {
+        "siteName": { "type": "string", "maxLength": 200 },
+        "siteLogoUrl": { "type": "string", "maxLength": 900000 },
+        "brandingUpdatedAt": { "type": "string", "maxLength": 64 },
+        "logoExplicitlyRemoved": { "type": "boolean" },
+        "whatsappNumber": { "type": "string", "maxLength": 64 },
+        "whatsappMessage": { "type": "string", "maxLength": 1000 },
+        "siteClosed": { "type": "boolean" },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "syncedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["siteName"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Platform user account, role, Pro subscription, and ban status",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "role": { "type": "string", "enum": ["admin", "user"] },
+        "isSuperAdmin": { "type": "boolean" },
+        "isPro": { "type": "boolean" },
+        "isBanned": { "type": "boolean" },
+        "networkBanned": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "email", "role", "isPro", "createdAt"]
+    },
+    "BroadcastNotification": {
+      "title": "BroadcastNotification",
+      "description": "Global broadcast notification shown to platform users",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 300 },
+        "message": { "type": "string", "maxLength": 4000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "important": { "type": "boolean" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "title", "message", "createdAt"]
+    },
+    "ActivityLogEntry": {
+      "title": "ActivityLogEntry",
+      "description": "User export and conversion activity log entry",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 200 },
+        "userEmail": { "type": "string", "maxLength": 254 },
+        "fileName": { "type": "string", "maxLength": 400 },
+        "fileSize": { "type": "string", "maxLength": 64 },
+        "format": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "userName", "userEmail", "fileName", "format", "createdAt"]
+    },
+    "GiftCertificate": {
+      "title": "GiftCertificate",
+      "description": "Issued digital gift design authentication certificate",
+      "type": "object",
+      "properties": {
+        "certificateId": { "type": "string", "maxLength": 128 },
+        "platformName": { "type": "string", "maxLength": 200 },
+        "titlePhrase": { "type": "string", "maxLength": 300 },
+        "giftName": { "type": "string", "maxLength": 300 },
+        "designerName": { "type": "string", "maxLength": 200 },
+        "issueDateIso": { "type": "string", "maxLength": 64 },
+        "issueDateFormatted": { "type": "string", "maxLength": 128 },
+        "fileFormat": { "type": "string", "maxLength": 64 },
+        "checksumCode": { "type": "string", "maxLength": 32 }
+      },
+      "required": [
+        "certificateId",
+        "platformName",
+        "titlePhrase",
+        "giftName",
+        "designerName",
+        "issueDateIso",
+        "fileFormat",
+        "checksumCode"
+      ]
+    },
+    "VideoGallery": {
+      "title": "VideoGallery",
+      "description": "Permanent client portfolio gallery configuration and video items",
+      "type": "object",
+      "properties": {
+        "publicId": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 120 },
+        "subtitle": { "type": "string", "maxLength": 240 },
+        "whatsapp": { "type": "string", "maxLength": 32 },
+        "accent": { "type": "string", "maxLength": 16 },
+        "permanentBaseUrl": { "type": "string", "maxLength": 300 },
+        "categories": { "type": "array" },
+        "videos": { "type": "array" },
+        "publicUrl": { "type": "string", "maxLength": 500 },
+        "publicSignature": { "type": "string", "maxLength": 150000 },
+        "publicUpdatedAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["publicId", "title", "accent", "categories", "videos"]
+    },
+    "PermanentMediaLink": {
+      "title": "PermanentMediaLink",
+      "description": "Permanent lifetime hosted media link and cloud backup mapping",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "filename": { "type": "string", "maxLength": 160 },
+        "originalName": { "type": "string", "maxLength": 200 },
+        "primaryUrl": { "type": "string", "maxLength": 500 },
+        "backupUrl": { "type": "string", "maxLength": 500 },
+        "provider": { "type": "string", "maxLength": 40 },
+        "mime": { "type": "string", "maxLength": 120 },
+        "size": { "type": "number" },
+        "isPermanent": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "filename", "primaryUrl", "provider", "createdAt"]
+    },
+    "VideoLinksHistoryState": {
+      "title": "VideoLinksHistoryState",
+      "description": "Persistent upload link history list",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "items": { "type": "array" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "items", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/platform_settings/{settingId}": {
+      "schema": "PlatformSetting",
+      "description": "Global platform configuration and permanent branding documents (config, branding)"
+    },
+    "/users/{userId}": {
+      "schema": "UserAccount",
+      "description": "Platform user accounts and admin roles"
+    },
+    "/broadcast_notifications/{notificationId}": {
+      "schema": "BroadcastNotification",
+      "description": "Global broadcast announcements"
+    },
+    "/activity_logs/{logId}": {
+      "schema": "ActivityLogEntry",
+      "description": "Platform export and conversion logs"
+    },
+    "/gift_certificates/{certificateId}": {
+      "schema": "GiftCertificate",
+      "description": "Gift design authentication certificates registry"
+    },
+    "/video_galleries/{galleryId}": {
+      "schema": "VideoGallery",
+      "description": "Permanent client portfolio galleries"
+    },
+    "/permanent_media_links/{linkId}": {
+      "schema": "PermanentMediaLink",
+      "description": "Permanent lifetime media link registry and cloud backup mapping"
+    },
+    "/video_links_state/{stateId}": {
+      "schema": "VideoLinksHistoryState",
+      "description": "Persistent upload history and permanent settings state"
+    }
+  }
+}

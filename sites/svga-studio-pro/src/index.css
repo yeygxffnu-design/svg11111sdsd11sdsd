@@ -1,0 +1,321 @@
+@import "tailwindcss" source("../src");
+@source "../index.html";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --theme-bg: #07070a;
+  --theme-surface: #0d0d12;
+  --theme-elevated: #14141c;
+  --theme-control: #1b1b26;
+  --theme-border: #1e1e28;
+  --theme-accent: #7c5cff;
+  --theme-accent-hover: #9f84ff;
+  --theme-accent-fg: #ffffff;
+  --theme-accent-rgb: 124, 92, 255;
+  --theme-accent-soft: rgba(124, 92, 255, 0.2);
+  --theme-text: #e8e8ee;
+  --theme-text-muted: #9b9bb0;
+  --theme-text-dim: #6f6f85;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    font-family: 'Cairo', 'Plus Jakarta Sans', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--theme-bg);
+    color: var(--theme-text);
+  }
+
+  .font-mono,
+  .tabular-nums {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Studio scrollbars */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--theme-text) 18%, transparent);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--theme-accent) 55%, transparent);
+}
+
+/* Precision studio slider */
+input[type='range'].studio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--theme-border);
+  outline: none;
+  cursor: pointer;
+}
+
+input[type='range'].studio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--theme-accent);
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  transition: transform 0.12s ease, background-color 0.12s ease;
+}
+
+input[type='range'].studio-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.18);
+  background: var(--theme-accent-hover);
+}
+
+input[type='range'].studio-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--theme-accent);
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+}
+
+/* Transparency checkerboards */
+.checkerboard-bg {
+  background-color: #20242e;
+  background-image:
+    linear-gradient(45deg, #323846 25%, transparent 25%),
+    linear-gradient(-45deg, #323846 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #323846 75%),
+    linear-gradient(-45deg, transparent 75%, #323846 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+.checkerboard-bg-sm {
+  background-color: #1c2029;
+  background-image:
+    linear-gradient(45deg, #323846 25%, transparent 25%),
+    linear-gradient(-45deg, #323846 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #323846 75%),
+    linear-gradient(-45deg, transparent 75%, #323846 75%);
+  background-size: 10px 10px;
+  background-position: 0 0, 0 5px, 5px -5px, -5px 0;
+}
+
+/* ==========================================================================
+   Site-Wide Live Theme Engine (applies seamlessly when user customizes colors)
+   Excludes .theme-swatch previews and <canvas> SVGA artwork viewport.
+   ========================================================================== */
+html[data-custom-theme='true'] body,
+html[data-custom-theme='true'] #root {
+  background-color: var(--theme-bg) !important;
+  color: var(--theme-text) !important;
+}
+
+/* Tier 0: Deepest Canvas Backdrop */
+html[data-custom-theme='true'] #root :is(
+  .bg-\[\#0b0c10\],
+  .bg-\[\#0d0f14\],
+  .bg-\[\#0e0f14\],
+  .bg-\[\#0e1015\],
+  .bg-\[\#0f1119\],
+  .bg-\[\#101116\],
+  .bg-\[\#11131b\],
+  .bg-\[\#111420\]\/90
+):not(.theme-swatch) {
+  background-color: var(--theme-bg) !important;
+}
+
+/* Tier 1: Primary Studio Panels (TopBar, Sidebars, Modals) */
+html[data-custom-theme='true'] #root :is(
+  .bg-\[\#121318\],
+  .bg-\[\#13141a\],
+  .bg-\[\#13151c\],
+  .bg-\[\#14151b\],
+  .bg-\[\#14161e\],
+  .bg-\[\#141722\],
+  .bg-\[\#15171f\],
+  .bg-\[\#151822\],
+  .bg-\[\#151822\]\/95
+):not(.theme-swatch) {
+  background-color: var(--theme-surface) !important;
+}
+
+/* Tier 2: Cards, Layer Items, Inputs & Containers */
+html[data-custom-theme='true'] #root :is(
+  .bg-\[\#161820\],
+  .bg-\[\#161822\],
+  .bg-\[\#161923\],
+  .bg-\[\#171921\],
+  .bg-\[\#171a24\],
+  .bg-\[\#181a22\],
+  .bg-\[\#181a23\],
+  .bg-\[\#181a24\],
+  .bg-\[\#181b28\],
+  .bg-\[\#181c28\],
+  .bg-\[\#191c26\],
+  .bg-\[\#1a1820\],
+  .bg-\[\#1a1c24\],
+  .bg-\[\#1a1d28\],
+  .bg-\[\#1a1e2e\],
+  .bg-\[\#1a2230\],
+  .bg-\[\#1b1d26\],
+  .bg-\[\#1b1e28\],
+  .bg-\[\#1b1f2d\],
+  .bg-\[\#1b1f2e\],
+  .bg-\[\#1c1f29\],
+  .bg-\[\#1d202b\],
+  .bg-\[\#1e2130\],
+  .bg-\[\#14161e\]\/60
+):not(.theme-swatch) {
+  background-color: var(--theme-elevated) !important;
+}
+
+/* Tier 3: Secondary Controls, Track Bars & Hover Fill */
+html[data-custom-theme='true'] #root :is(
+  .bg-\[\#212536\],
+  .bg-\[\#222532\],
+  .bg-\[\#222534\],
+  .bg-\[\#222636\],
+  .bg-\[\#232633\],
+  .bg-\[\#23293b\],
+  .bg-\[\#242836\],
+  .bg-\[\#242838\],
+  .bg-\[\#252836\],
+  .bg-\[\#252938\],
+  .bg-\[\#252a3d\],
+  .bg-\[\#272a36\],
+  .bg-\[\#272a38\],
+  .bg-\[\#272b39\],
+  .bg-\[\#2a2e3d\],
+  .bg-\[\#2a2e3f\],
+  .bg-\[\#2a2f42\]
+):not(.theme-swatch) {
+  background-color: var(--theme-control) !important;
+}
+
+/* Panel & Input Borders */
+html[data-custom-theme='true'] #root :is(
+  .border-\[\#1c1f29\],
+  .border-\[\#1f222d\],
+  .border-\[\#222530\],
+  .border-\[\#222532\],
+  .border-\[\#232633\],
+  .border-\[\#232736\],
+  .border-\[\#232738\],
+  .border-\[\#242836\],
+  .border-\[\#252836\],
+  .border-\[\#262a38\],
+  .border-\[\#262a39\],
+  .border-\[\#262b3d\],
+  .border-\[\#282c3c\],
+  .border-\[\#282d3f\],
+  .border-\[\#2a2d3a\],
+  .border-\[\#2a2e3d\],
+  .border-\[\#2a3147\],
+  .border-\[\#2b2e3d\],
+  .border-\[\#2b2f3f\],
+  .border-\[\#2b3044\],
+  .border-\[\#2d3142\],
+  .border-\[\#2d3348\],
+  .border-\[\#2f3344\],
+  .border-\[\#34384a\],
+  .border-\[\#343b54\],
+  .border-\[\#363b50\],
+  .border-\[\#3c4154\]
+):not(.theme-swatch) {
+  border-color: var(--theme-border) !important;
+}
+
+/* Primary Accent Surfaces & Selected States */
+html[data-custom-theme='true'] #root :is(
+  .bg-blue-600,
+  .bg-blue-500,
+  .bg-\[\#2563eb\],
+  .bg-\[\#1d4ed8\],
+  .bg-indigo-600
+):not(.theme-swatch) {
+  background-color: var(--theme-accent) !important;
+  color: var(--theme-accent-fg) !important;
+}
+
+html[data-custom-theme='true'] #root :is(
+  .bg-\[\#1a1f33\],
+  .bg-\[\#1f2438\],
+  .bg-\[\#254073\],
+  .bg-\[\#7c5cfc\]\/20
+):not(.theme-swatch) {
+  background-color: var(--theme-accent-soft) !important;
+}
+
+html[data-custom-theme='true'] #root :is(
+  .border-blue-500,
+  .border-blue-400,
+  .border-\[\#3b82f6\],
+  .border-\[\#3b82f6\]\/80,
+  .border-indigo-500,
+  .border-\[\#7c5cfc\]\/60
+):not(.theme-swatch) {
+  border-color: var(--theme-accent) !important;
+}
+
+html[data-custom-theme='true'] #root :is(
+  .text-blue-400,
+  .text-blue-300,
+  .text-indigo-300,
+  .text-indigo-200,
+  .text-\[\#a78bfa\]
+):not(.theme-swatch) {
+  color: var(--theme-accent) !important;
+}
+
+/* Brand Icon Badge Gradient follows Primary Accent */
+html[data-custom-theme='true'] #root .theme-brand-badge {
+  background: linear-gradient(135deg, var(--theme-accent), var(--theme-accent-hover)) !important;
+  color: var(--theme-accent-fg) !important;
+}
+
+/* Text Colors follow User Text Choice */
+html[data-custom-theme='true'] #root :is(
+  .text-slate-100,
+  .text-slate-200,
+  .text-slate-300
+):not(.theme-swatch) {
+  color: var(--theme-text) !important;
+}
+
+html[data-custom-theme='true'] #root :is(
+  .text-slate-400,
+  .text-slate-500
+):not(.theme-swatch) {
+  color: var(--theme-text-muted) !important;
+}
+
+/* Crisp Light-Mode Readability when User Chooses a Light Surface */
+html[data-custom-theme='true'][data-theme-mode='light'] #root .text-white:not(.theme-swatch):not(.bg-blue-600):not(.bg-blue-500):not(.bg-\[\#2563eb\]):not(.bg-indigo-600):not(.bg-\[\#7c5cfc\]) {
+  color: var(--theme-text) !important;
+}
+
+html[data-custom-theme='true'][data-theme-mode='light'] #root :is(.text-blue-100, .text-indigo-100):not(.theme-swatch) {
+  color: var(--theme-text) !important;
+}
+
+html[data-custom-theme='true'][data-theme-mode='light'] #root .theme-export-cta {
+  background-color: var(--theme-accent) !important;
+  color: var(--theme-accent-fg) !important;
+}
+

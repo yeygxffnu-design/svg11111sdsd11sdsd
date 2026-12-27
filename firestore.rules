@@ -1,0 +1,219 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function isValidPlatformSettings(data) {
+      return data.siteName is string &&
+             data.siteName.size() > 0 &&
+             data.siteName.size() <= 200 &&
+             (!('siteLogoUrl' in data) || (data.siteLogoUrl is string && data.siteLogoUrl.size() <= 950000)) &&
+             (!('brandingUpdatedAt' in data) || (data.brandingUpdatedAt is string && data.brandingUpdatedAt.size() <= 64)) &&
+             (!('logoExplicitlyRemoved' in data) || data.logoExplicitlyRemoved is bool) &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+             (!('syncedAt' in data) || (data.syncedAt is string && data.syncedAt.size() <= 64));
+    }
+
+    function isValidUserAccount(data) {
+      return data.keys().hasAll(['id', 'name', 'email', 'role', 'isPro', 'createdAt']) &&
+             data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+             data.name is string && data.name.size() <= 200 &&
+             data.email is string && data.email.size() > 0 && data.email.size() <= 254 &&
+             data.role in ['admin', 'user'] &&
+             data.isPro is bool &&
+             data.createdAt is string && data.createdAt.size() <= 64 &&
+             (!('isSuperAdmin' in data) || data.isSuperAdmin is bool) &&
+             (!('isBanned' in data) || data.isBanned is bool) &&
+             (!('networkBanned' in data) || data.networkBanned is bool) &&
+             (!('banReason' in data) || (data.banReason is string && data.banReason.size() <= 500)) &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+             (!('syncedAt' in data) || (data.syncedAt is string && data.syncedAt.size() <= 64));
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'title', 'message', 'createdAt']) &&
+             data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+             data.title is string && data.title.size() > 0 && data.title.size() <= 300 &&
+             data.message is string && data.message.size() <= 4000 &&
+             data.createdAt is string && data.createdAt.size() <= 64 &&
+             (!('important' in data) || data.important is bool) &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+             (!('syncedAt' in data) || (data.syncedAt is string && data.syncedAt.size() <= 64));
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['id', 'userName', 'userEmail', 'fileName', 'format', 'createdAt']) &&
+             data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+             data.userName is string && data.userName.size() <= 200 &&
+             data.userEmail is string && data.userEmail.size() <= 254 &&
+             data.fileName is string && data.fileName.size() <= 400 &&
+             data.format is string && data.format.size() <= 64 &&
+             data.createdAt is string && data.createdAt.size() <= 64 &&
+             (!('fileSize' in data) || (data.fileSize is string && data.fileSize.size() <= 64)) &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidGiftCertificate(data) {
+      return data.keys().hasAll([
+               'certificateId',
+               'platformName',
+               'titlePhrase',
+               'giftName',
+               'designerName',
+               'issueDateIso',
+               'fileFormat',
+               'checksumCode'
+             ]) &&
+             data.certificateId is string && data.certificateId.size() > 0 && data.certificateId.size() <= 128 &&
+             data.platformName is string && data.platformName.size() <= 200 &&
+             data.titlePhrase is string && data.titlePhrase.size() <= 300 &&
+             data.giftName is string && data.giftName.size() <= 300 &&
+             data.designerName is string && data.designerName.size() <= 200 &&
+             data.issueDateIso is string && data.issueDateIso.size() <= 64 &&
+             data.fileFormat is string && data.fileFormat.size() <= 64 &&
+             data.checksumCode is string && data.checksumCode.size() <= 32;
+    }
+
+    function isValidVideoGallery(data) {
+      return data.keys().hasAll(['publicId', 'title', 'accent', 'categories', 'videos']) &&
+             data.keys().hasOnly([
+               'publicId',
+               'title',
+               'subtitle',
+               'whatsapp',
+               'accent',
+               'permanentBaseUrl',
+               'categories',
+               'videos',
+               'publicUrl',
+               'publicSignature',
+               'publicUpdatedAt',
+               'updatedAt'
+             ]) &&
+             data.publicId is string && data.publicId.size() >= 4 && data.publicId.size() <= 64 &&
+             data.title is string && data.title.size() > 0 && data.title.size() <= 120 &&
+             data.accent is string && data.accent.size() > 0 && data.accent.size() <= 16 &&
+             data.categories is list && data.categories.size() <= 100 && (data.categories.size() == 0 || data.categories[0] is map) &&
+             data.videos is list && data.videos.size() <= 2000 && (data.videos.size() == 0 || data.videos[0] is map) &&
+             (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 240)) &&
+             (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 32)) &&
+             (!('permanentBaseUrl' in data) || (data.permanentBaseUrl is string && data.permanentBaseUrl.size() <= 300)) &&
+             (!('publicUrl' in data) || (data.publicUrl is string && data.publicUrl.size() <= 500)) &&
+             (!('publicSignature' in data) || (data.publicSignature is string && data.publicSignature.size() <= 150000)) &&
+             (!('publicUpdatedAt' in data) || (data.publicUpdatedAt is string && data.publicUpdatedAt.size() <= 64)) &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidPermanentMediaLink(data) {
+      return data.keys().hasAll(['id', 'filename', 'primaryUrl', 'provider', 'createdAt']) &&
+             data.keys().hasOnly([
+               'id',
+               'filename',
+               'originalName',
+               'primaryUrl',
+               'backupUrl',
+               'provider',
+               'mime',
+               'size',
+               'isPermanent',
+               'createdAt'
+             ]) &&
+             data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+             data.filename is string && data.filename.size() > 0 && data.filename.size() <= 160 &&
+             data.primaryUrl is string && data.primaryUrl.size() > 0 && data.primaryUrl.size() <= 500 &&
+             data.provider is string && data.provider.size() > 0 && data.provider.size() <= 40 &&
+             data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+             (!('originalName' in data) || (data.originalName is string && data.originalName.size() <= 200)) &&
+             (!('backupUrl' in data) || (data.backupUrl is string && data.backupUrl.size() <= 500)) &&
+             (!('mime' in data) || (data.mime is string && data.mime.size() <= 120)) &&
+             (!('size' in data) || (data.size is int || data.size is float)) &&
+             (!('isPermanent' in data) || data.isPermanent is bool);
+    }
+
+    function isValidVideoLinksHistoryState(data) {
+      return data.keys().hasAll(['id', 'items', 'updatedAt']) &&
+             data.keys().hasOnly(['id', 'items', 'updatedAt']) &&
+             data.id is string && data.id.size() > 0 && data.id.size() <= 64 &&
+             data.items is list && data.items.size() <= 500 && (data.items.size() == 0 || data.items[0] is map) &&
+             data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+      allow write: if false;
+    }
+
+    match /_connection_test/{docId} {
+      allow get: if docId == 'ping';
+      allow write: if false;
+    }
+
+    match /platform_settings/{settingId} {
+      allow get: if settingId in ['config', 'branding'];
+      allow create, update: if settingId in ['config', 'branding'] && isValidPlatformSettings(incoming());
+      allow delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(userId) && isValidUserAccount(incoming()) && incoming().id == userId;
+      allow delete: if isValidId(userId);
+    }
+
+    match /broadcast_notifications/{notificationId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(notificationId) && isValidNotification(incoming()) && incoming().id == notificationId;
+      allow delete: if isValidId(notificationId);
+    }
+
+    match /activity_logs/{logId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(logId) && isValidActivityLog(incoming()) && incoming().id == logId;
+      allow delete: if isValidId(logId);
+    }
+
+    match /gift_certificates/{certificateId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(certificateId) && isValidGiftCertificate(incoming()) && incoming().certificateId == certificateId;
+      allow delete: if false;
+    }
+
+    match /video_galleries/{galleryId} {
+      allow get: if isValidId(galleryId);
+      allow create, update: if isValidId(galleryId) && isValidVideoGallery(incoming());
+      allow delete: if false;
+    }
+
+    match /permanent_media_links/{linkId} {
+      allow get: if isValidId(linkId);
+      allow create, update: if isValidId(linkId) && isValidPermanentMediaLink(incoming()) && incoming().id == linkId;
+      allow delete: if false;
+    }
+
+    match /video_links_state/{stateId} {
+      allow get: if stateId == 'history';
+      allow create, update: if stateId == 'history' && isValidVideoLinksHistoryState(incoming()) && incoming().id == stateId;
+      allow delete: if false;
+    }
+  }
+}

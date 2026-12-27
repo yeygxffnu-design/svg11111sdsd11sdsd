@@ -1,0 +1,39 @@
+# Development and test files
+test*.js
+test*.ts
+test*.html
+fix*.js
+fix*.ts
+fix*.txt
+patch*
+temp_*.txt
+lint_output.txt
+*.log
+
+# Text phrases dumps
+arabic_phrases.txt
+svga_arabic_strings.txt
+svga_missing_strings.txt
+unique_arabic_words.txt
+all_phrases_to_translate.json
+
+# Local storage, desktop binaries, and caches
+uploads/
+uploads_videos/
+.tmp_video_links/
+data/
+release/
+release-pack/
+*.part*
+*.zip
+*.tar.gz
+bun.lock
+**/*.test.ts
+.aistudio
+.playwright-cli
+.vercel
+public/assets/aistudio/
+node_modules
+dist
+build
+.git
