@@ -26,8 +26,60 @@ export function SvgaStudioProStandalonePortal({
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [iframeLoaded, setIframeLoaded] = useState(false);
 
   const portalSrc = `${SVGA_STUDIO_PRO_PORTAL_URL}?lang=${isAr ? 'ar' : 'en'}`;
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+    let cancelled = false;
+    const prefetchId = 'svga-studio-pro-prefetch';
+    const runPrefetch = () => {
+      if (cancelled) return;
+      try {
+        if (!document.getElementById(prefetchId)) {
+          const link = document.createElement('link');
+          link.id = prefetchId;
+          link.rel = 'prefetch';
+          link.as = 'document';
+          link.href = SVGA_STUDIO_PRO_PORTAL_URL;
+          document.head.appendChild(link);
+        }
+        // Warm local desktop/browser HTTP cache for the editor shell + referenced bundles without mounting an active iframe.
+        void fetch(SVGA_STUDIO_PRO_PORTAL_URL, { cache: 'force-cache' })
+          .then((res) => (res.ok ? res.text() : ''))
+          .then((html) => {
+            if (cancelled || !html) return;
+            const matches = html.match(/(?:\.\/)?assets\/[^"'\s)>]+\.(?:js|css)/gi) || [];
+            const seen = new Set<string>();
+            for (const rel of matches.slice(0, 10)) {
+              const cleaned = rel.replace(/^\.\//, '');
+              if (seen.has(cleaned)) continue;
+              seen.add(cleaned);
+              void fetch(`./svga-studio-pro/${cleaned}`, { cache: 'force-cache' }).catch(() => {});
+            }
+          })
+          .catch(() => {});
+      } catch {}
+    };
+    const winAny = window as Window & {
+      motionToolsDesktop?: unknown;
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const delay = winAny.motionToolsDesktop ? 900 : 2200;
+    const timer = window.setTimeout(() => {
+      if (typeof winAny.requestIdleCallback === 'function') {
+        winAny.requestIdleCallback(runPrefetch, { timeout: 2500 });
+      } else {
+        runPrefetch();
+      }
+    }, delay);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
 
   useEffect(() => {
     const win = frameRef.current?.contentWindow;
@@ -56,6 +108,7 @@ export function SvgaStudioProStandalonePortal({
   }, [mounted, active]);
 
   const handleReload = () => {
+    setIframeLoaded(false);
     setReloadNonce((n) => n + 1);
   };
 
@@ -221,30 +274,90 @@ export function SvgaStudioProStandalonePortal({
             </div>
           </div>
 
-          <iframe
-            key={reloadNonce}
-            ref={frameRef}
-            src={portalSrc}
-            id="svgaStudioProPortalFrame"
-            title={isAr ? 'استوديو مؤثرات SVGA Pro' : 'SVGA Studio Pro Editor'}
-            allow="clipboard-read; clipboard-write; fullscreen; autoplay"
-            onLoad={(e) => {
-              try {
-                e.currentTarget.contentWindow?.postMessage(
-                  { type: 'MOTIONTOOLS_VIEW_ACTIVE', viewId: 'svga-studio-pro', active },
-                  '*'
-                );
-              } catch {}
-            }}
+          <div
             style={{
+              position: 'relative',
               flex: 1,
               width: '100%',
               height: '100%',
-              border: 'none',
-              display: 'block',
+              overflow: 'hidden',
               background: '#07070a',
             }}
-          />
+          >
+            {!iframeLoaded && (
+              <div
+                dir={isAr ? 'rtl' : 'ltr'}
+                aria-busy="true"
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  zIndex: 2,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '14px',
+                  background:
+                    'radial-gradient(circle at 50% 42%, rgba(124, 92, 255, 0.14), rgba(7, 7, 10, 0.98) 58%)',
+                  pointerEvents: 'none',
+                }}
+              >
+                <div
+                  style={{
+                    width: '48px',
+                    height: '48px',
+                    borderRadius: '14px',
+                    background: 'linear-gradient(135deg, rgba(124, 92, 255, 0.22), rgba(168, 85, 247, 0.16))',
+                    border: '1px solid rgba(124, 92, 255, 0.42)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    boxShadow: '0 0 28px rgba(124, 92, 255, 0.28)',
+                  }}
+                >
+                  <div
+                    className="w-6 h-6 rounded-full border-2 border-violet-400/25 border-t-violet-400 animate-spin"
+                  />
+                </div>
+                <div style={{ textAlign: 'center' }}>
+                  <div style={{ fontSize: '14px', fontWeight: 800, color: '#f4f4f8', letterSpacing: '0.01em' }}>
+                    {isAr ? 'استوديو مؤثرات SVGA Pro' : 'SVGA Studio Pro'}
+                  </div>
+                  <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#9ca3af', marginTop: '4px' }}>
+                    {isAr ? 'جاري فتح المحرر بسرعة عالية...' : 'Opening editor instantly...'}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <iframe
+              key={reloadNonce}
+              ref={frameRef}
+              src={portalSrc}
+              id="svgaStudioProPortalFrame"
+              loading="eager"
+              title={isAr ? 'استوديو مؤثرات SVGA Pro' : 'SVGA Studio Pro Editor'}
+              allow="clipboard-read; clipboard-write; fullscreen; autoplay"
+              onLoad={(e) => {
+                setIframeLoaded(true);
+                try {
+                  e.currentTarget.contentWindow?.postMessage(
+                    { type: 'MOTIONTOOLS_VIEW_ACTIVE', viewId: 'svga-studio-pro', active },
+                    '*'
+                  );
+                } catch {}
+              }}
+              style={{
+                width: '100%',
+                height: '100%',
+                border: 'none',
+                display: 'block',
+                background: '#07070a',
+                opacity: iframeLoaded ? 1 : 0,
+                transition: 'opacity 180ms ease-out',
+              }}
+            />
+          </div>
         </div>
       )}
     </section>

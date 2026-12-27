@@ -280,6 +280,7 @@ export const VIEW_TO_FEATURE_KEY_MAP: Record<string, string> = {
   genius: 'svga_genius',
   'svga-studio-pro': 'svga_studio_pro',
   'smart-asset-cutter': 'smart_asset_cutter',
+  'image-size-matcher': 'image_size_matcher',
   'video-links': 'video_links',
   'video-downloader': 'video_downloader',
   'gift-image': 'gift_image',
@@ -296,6 +297,7 @@ export const FEATURE_KEY_TO_VIEW_MAP: Record<string, string> = {
   svga_genius: 'genius',
   svga_studio_pro: 'svga-studio-pro',
   smart_asset_cutter: 'smart-asset-cutter',
+  image_size_matcher: 'image-size-matcher',
   video_links: 'video-links',
   video_downloader: 'video-downloader',
   gift_image: 'gift-image',
@@ -470,6 +472,21 @@ export const PRO_TOOLS_DEFINITIONS: ProToolDefinition[] = [
     defaultVisibleToUsers: true,
   },
   {
+    key: 'image_size_matcher',
+    viewId: 'image-size-matcher',
+    labelAr: 'مطابقة المقاسات (PRO IMAGE SIZE MATCHER)',
+    labelEn: 'PRO Image Size Matcher',
+    navLabelAr: 'مطابقة المقاسات',
+    navLabelEn: 'Size Matcher',
+    icon: '📐',
+    descAr: 'توحيد أبعاد وصيغ ودقة DPI وملفات ألوان الصور بالجملة تطابقاً تاماً مع صورة مرجعية واحدة داخل المتصفح.',
+    descEn: 'Batch-match image dimensions, format, alpha, DPI, and color profile to a fixed reference locally in the browser.',
+    defaultScope: 'access',
+    defaultIsPro: false,
+    defaultFreeAttempts: 5,
+    defaultVisibleToUsers: true,
+  },
+  {
     key: 'video_links',
     viewId: 'video-links',
     labelAr: 'أداة روابط الفيديو ومعرض الأعمال',
@@ -580,6 +597,13 @@ export const DEFAULT_PRO_FEATURE_RULES: Record<string, ProFeatureRule> = {
     visibleToUsers: true,
   },
   smart_asset_cutter: {
+    isPro: false,
+    scope: 'access',
+    allowFreeAttempts: true,
+    freeAttemptsCount: 5,
+    visibleToUsers: true,
+  },
+  image_size_matcher: {
     isPro: false,
     scope: 'access',
     allowFreeAttempts: true,
@@ -2684,7 +2708,7 @@ export function getFirstVisibleNavbarView(
   adminPreviewRole: 'actual' | 'free_user' | 'pro_user' = 'actual',
   preferredView?: string
 ): string {
-  const orderedViews = ['home', 'convert', 'batch-convert', 'editor', 'gifts', 'genius', 'svga-studio-pro', 'smart-asset-cutter', 'video-links', 'video-downloader', 'gift-image', 'gold-designer', 'gift-finder'];
+  const orderedViews = ['home', 'convert', 'batch-convert', 'editor', 'gifts', 'genius', 'svga-studio-pro', 'smart-asset-cutter', 'image-size-matcher', 'video-links', 'video-downloader', 'gift-image', 'gold-designer', 'gift-finder'];
   if (
     preferredView &&
     orderedViews.includes(preferredView) &&

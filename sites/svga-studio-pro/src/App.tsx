@@ -97,6 +97,8 @@ export default function App() {
   const [canvasWidth, setCanvasWidth] = useState(initialProject.canvasWidth);
   const [canvasHeight, setCanvasHeight] = useState(initialProject.canvasHeight);
   const [durationSec, setDurationSec] = useState(initialProject.durationSec);
+  const [sourceFps, setSourceFps] = useState<number | null>(null);
+  const [sourceFrameCount, setSourceFrameCount] = useState<number | null>(null);
   const [layers, setLayers] = useState<EditorLayer[]>(initialProject.layers);
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(
     initialProject.layers[2]?.id ?? initialProject.layers[0]?.id ?? null
@@ -896,6 +898,8 @@ export default function App() {
           setCanvasWidth(imported.canvasWidth);
           setCanvasHeight(imported.canvasHeight);
           setDurationSec(imported.durationSec);
+          setSourceFps(imported.fps);
+          setSourceFrameCount(imported.frameCount);
           setLayers(imported.layers);
           layersRef.current = imported.layers;
           setSelectedLayerId(imported.layers[0]?.id ?? null);
@@ -904,23 +908,24 @@ export default function App() {
           setIsPickingAnchor(false);
           setIsPickingLight(false);
           setCacheTick((t) => t + 1);
+          const timingInfo = `${imported.fps} FPS • ${imported.frameCount}`;
           const piecesMsgAr =
             imported.sequenceGroupCount > 0
               ? `${imported.pieceCount} قطعة قابلة للتعديل + ${imported.sequenceGroupCount} حركة متسلسلة`
-              : `${imported.layers.length} قطعة/طبقة قابلة للتحكم وإضافة التأثيرات`;
+              : `${imported.layers.length} طبقة`;
           const piecesMsgEn =
             imported.sequenceGroupCount > 0
-              ? `${imported.pieceCount} editable layer(s) + ${imported.sequenceGroupCount} animated sequence(s)`
-              : `${imported.layers.length} editable layer(s) ready for effects`;
+              ? `${imported.pieceCount} editable layer(s) + ${imported.sequenceGroupCount} sequence(s)`
+              : `${imported.layers.length} layer(s)`;
           showToastMsg(
             locale === 'ar'
-              ? `تم فتح SVGA (${imported.canvasWidth}×${imported.canvasHeight}) • ${piecesMsgAr}!`
+              ? `تم فتح SVGA (${imported.canvasWidth}×${imported.canvasHeight} • ${timingInfo} إطار • ${imported.durationSec}ث) • ${piecesMsgAr}`
               : locale === 'en'
-              ? `Opened SVGA (${imported.canvasWidth}×${imported.canvasHeight}) • ${piecesMsgEn}!`
-              : `已打开 SVGA（${imported.canvasWidth}×${imported.canvasHeight} • ${imported.layers.length} 个可编辑图层）！`
+              ? `Opened SVGA (${imported.canvasWidth}×${imported.canvasHeight} • ${timingInfo}F • ${imported.durationSec}s) • ${piecesMsgEn}`
+              : `已打开 SVGA（${imported.canvasWidth}×${imported.canvasHeight} • ${imported.fps}FPS • ${imported.frameCount}帧 • ${imported.durationSec}s • ${imported.layers.length} 图层）`
           );
           appendLog(
-            `Opened SVGA "${file.name}" (${imported.canvasWidth}×${imported.canvasHeight}) — extracted ${imported.layers.length} layer(s) (${imported.pieceCount} editable image pieces, ${imported.sequenceGroupCount} sequence group(s)).`
+            `Opened SVGA "${file.name}" (${imported.canvasWidth}×${imported.canvasHeight}, ${imported.fps} FPS, ${imported.frameCount} frames, ${imported.durationSec}s) — extracted ${imported.layers.length} layer(s) (${imported.pieceCount} editable image pieces, ${imported.sequenceGroupCount} sequence group(s)).`
           );
         } catch (err) {
           const isV1 = err instanceof Error && err.message === 'SVGA_V1';
@@ -968,6 +973,8 @@ export default function App() {
         if (typeof parsed.durationSec === 'number' && parsed.durationSec > 0) {
           setDurationSec(parsed.durationSec);
         }
+        setSourceFps(null);
+        setSourceFrameCount(null);
         if (parsed.qualityMode === 'high' || parsed.qualityMode === 'balanced' || parsed.qualityMode === 'compact') {
           setQualityMode(parsed.qualityMode);
         }
@@ -1792,12 +1799,17 @@ export default function App() {
                 mode: 'layer',
                 exactSize: false,
               });
+              if (layersRef.current.length === 0) {
+                setDurationSec(imported.durationSec);
+                setSourceFps(imported.fps);
+                setSourceFrameCount(imported.frameCount);
+              }
               showToastMsg(
                 locale === 'ar'
-                  ? `تم استيراد SVGA وفصل ${imported.layers.length} قطعة/طبقة قابلة للتعديل وإضافة التأثيرات!`
+                  ? `تم استيراد SVGA (${imported.fps} FPS • ${imported.frameCount} إطار • ${imported.durationSec}ث) — ${imported.layers.length} طبقة`
                   : locale === 'en'
-                  ? `Imported SVGA — ${imported.layers.length} editable layer(s) extracted!`
-                  : `已导入并拆解 SVGA（${imported.layers.length} 个图层）！`
+                  ? `Imported SVGA (${imported.fps} FPS • ${imported.frameCount}F • ${imported.durationSec}s) — ${imported.layers.length} layer(s)`
+                  : `已导入 SVGA（${imported.fps}FPS • ${imported.frameCount}帧 • ${imported.durationSec}s • ${imported.layers.length} 图层）`
               );
               return imported.layers;
             } catch (err) {
@@ -1933,6 +1945,8 @@ export default function App() {
           setCanvasWidth(first.canvasWidth);
           setCanvasHeight(first.canvasHeight);
           setDurationSec(first.durationSec);
+          setSourceFps(first.fps);
+          setSourceFrameCount(first.frameCount);
           const nextLayers = [...allNewLayers, ...layersRef.current];
           setLayers(nextLayers);
           layersRef.current = nextLayers;
@@ -1940,12 +1954,12 @@ export default function App() {
           setCacheTick((t) => t + 1);
           showToastMsg(
             locale === 'ar'
-              ? `تم استيراد SVGA بنفس المقاس (${first.canvasWidth}×${first.canvasHeight}) وفصل ${allNewLayers.length} قطعة/طبقة!`
+              ? `تم استيراد SVGA (${first.canvasWidth}×${first.canvasHeight} • ${first.fps} FPS • ${first.frameCount} إطار • ${first.durationSec}ث) — ${allNewLayers.length} طبقة`
               : locale === 'en'
-              ? `Imported SVGA at exact size (${first.canvasWidth}×${first.canvasHeight}) — ${allNewLayers.length} layer(s)!`
-              : `已按原始尺寸导入 SVGA（${first.canvasWidth}×${first.canvasHeight} • ${allNewLayers.length} 个图层）！`
+              ? `Imported SVGA (${first.canvasWidth}×${first.canvasHeight} • ${first.fps} FPS • ${first.frameCount}F • ${first.durationSec}s) — ${allNewLayers.length} layer(s)`
+              : `已按原始尺寸导入 SVGA（${first.canvasWidth}×${first.canvasHeight} • ${first.fps}FPS • ${first.frameCount}帧 • ${first.durationSec}s • ${allNewLayers.length} 图层）`
           );
-          appendLog(`Imported SVGA "${first.canvasName}" (${first.canvasWidth}×${first.canvasHeight}, ${allNewLayers.length} layers).`);
+          appendLog(`Imported SVGA "${first.canvasName}" (${first.canvasWidth}×${first.canvasHeight}, ${first.fps} FPS, ${first.frameCount} frames, ${first.durationSec}s, ${allNewLayers.length} layers).`);
         });
         return;
       }
@@ -2275,6 +2289,8 @@ export default function App() {
         canvasWidth,
         canvasHeight,
         durationSec,
+        sourceFps,
+        sourceFrameCount,
         qualityMode,
         layers,
         imageCache: imageCacheRef.current,
@@ -2283,7 +2299,7 @@ export default function App() {
 
       setExportSummary(summary);
       appendLog(
-        `SVGA 2.0 零帧烘焙轻量化导出完成：${Math.round(summary.fileSizeBytes / 1024)} KB，预估内存 ${summary.memoryEstimateMB} MB。`
+        `SVGA 2.0 导出完成：${Math.round(summary.fileSizeBytes / 1024)} KB • ${summary.fps} FPS • ${summary.frames} 帧，预估内存 ${summary.memoryEstimateMB} MB。`
       );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'SVGA 导出失败';
@@ -2292,7 +2308,7 @@ export default function App() {
     } finally {
       setIsExporting(false);
     }
-  }, [appendLog, canvasHeight, canvasName, canvasWidth, durationSec, layers, qualityMode, sequenceLibrary, showToastMsg]);
+  }, [appendLog, canvasHeight, canvasName, canvasWidth, durationSec, layers, qualityMode, sequenceLibrary, showToastMsg, sourceFps, sourceFrameCount]);
 
   const recordUndoSnapshot = useCallback(() => {
     setUndoStack((prev) => [
@@ -2532,6 +2548,8 @@ export default function App() {
           canvasWidth={canvasWidth}
           canvasHeight={canvasHeight}
           durationSec={durationSec}
+          sourceFps={sourceFps}
+          sourceFrameCount={sourceFrameCount}
           layers={layers}
           selectedLayerId={selectedLayerId}
           isPlaying={isPlaying && !exportSummary}
@@ -2547,7 +2565,8 @@ export default function App() {
           onCanvasSizeChange={handleCanvasSizeChange}
           onDurationChange={(sec) => {
             setDurationSec(sec);
-            appendLog(`已将项目时长设置为 ${sec.toFixed(1)} 秒。`);
+            setSourceFrameCount(null);
+            appendLog(`已将项目时长设置为 ${sec} 秒。`);
           }}
           onTogglePlay={() => setIsPlaying((p) => !p)}
           onBgModeChange={setBgMode}

@@ -569,8 +569,8 @@ test('Navbar feature visibility & 4 access modes: hide/show single feature for u
   const proUser = INITIAL_USERS.find((u) => u.isPro && u.role === 'user')!;
   const adminUser = INITIAL_SUPER_ADMIN_ACCOUNT;
 
-  // Verify all 12 navbar tools are defined (including batch_convert, svga_genius, svga_studio_pro, video_links, video_downloader)
-  assert.equal(PRO_TOOLS_DEFINITIONS.length, 12);
+  // Verify all 14 navbar tools are defined (including smart_asset_cutter and image_size_matcher)
+  assert.equal(PRO_TOOLS_DEFINITIONS.length, 14);
   const keys = PRO_TOOLS_DEFINITIONS.map((t) => t.key);
   assert.deepEqual(keys, [
     'home',
@@ -583,6 +583,8 @@ test('Navbar feature visibility & 4 access modes: hide/show single feature for u
     'gift_finder',
     'svga_genius',
     'svga_studio_pro',
+    'smart_asset_cutter',
+    'image_size_matcher',
     'video_links',
     'video_downloader',
   ]);

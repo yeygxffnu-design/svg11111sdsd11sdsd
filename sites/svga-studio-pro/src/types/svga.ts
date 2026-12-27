@@ -563,6 +563,32 @@ export interface RegionPartsConfig {
   smartTolerance?: number; // 10 - 90 color similarity tolerance for Smart Select click
 }
 
+export interface SvgaNativeFrame {
+  alpha: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  tx: number;
+  ty: number;
+  clipPath?: string;
+}
+
+export interface SvgaNativeBasePose {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+  flipX: boolean;
+  flipY: boolean;
+  opacity: number;
+}
+
 export interface EditorLayer {
   id: string;
   name: string;
@@ -571,6 +597,13 @@ export interface EditorLayer {
   parentId?: string | null; // optional parent layer ID for parent-child transform inheritance
   assetKey?: string; // built-in generated artwork key
   imageSrc?: string; // data URL for image layers
+  svgaSourceFrames?: SvgaNativeFrame[];
+  svgaNativeFps?: number;
+  svgaNativeFrameCount?: number;
+  svgaNativeTexWidth?: number;
+  svgaNativeTexHeight?: number;
+  svgaNativeImageKey?: string;
+  svgaBasePose?: SvgaNativeBasePose;
   x: number; // top-left X in canvas coords
   y: number; // top-left Y in canvas coords
   width: number;

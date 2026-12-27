@@ -368,7 +368,7 @@ export function initMotionToolsFixed() {
       show('convert');
     } else if (
       rawHash &&
-      ['home', 'convert', 'batch-convert', 'editor', 'editor-ae2', 'gifts', 'genius', 'svga-studio-pro', 'smart-asset-cutter', 'video-links', 'video-downloader', 'gift-image', 'gold-designer', 'gift-finder'].includes(rawHash)
+      ['home', 'convert', 'batch-convert', 'editor', 'editor-ae2', 'gifts', 'genius', 'svga-studio-pro', 'smart-asset-cutter', 'image-size-matcher', 'video-links', 'video-downloader', 'gift-image', 'gold-designer', 'gift-finder'].includes(rawHash)
     ) {
       show(rawHash);
     } else {

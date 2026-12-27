@@ -1,3 +1,5 @@
+import { unzlibSync } from 'fflate';
+
 /**
  * Pure TypeScript SVGA 2.0 binary decoder (Zlib Inflate + Protobuf MovieEntity reader)
  * + Standard SVGAPlayer 2D canvas renderer.
@@ -158,7 +160,7 @@ function decodeSprite(bytes: Uint8Array): DecodedSvgaSprite {
 
 function decodeMovieParams(bytes: Uint8Array) {
   const r = new ProtobufReader(bytes);
-  const p = { width: 0, height: 0, fps: 24, frames: 0 };
+  const p = { width: 0, height: 0, fps: 20, frames: 0 };
   while (!r.eof) {
     const tag = r.readVarint();
     const field = tag >>> 3;
@@ -175,7 +177,7 @@ function decodeMovieParams(bytes: Uint8Array) {
 export function decodeMovieEntityProtobuf(bytes: Uint8Array): DecodedSvgaMovie {
   const r = new ProtobufReader(bytes);
   let version = '2.0';
-  let params = { width: 0, height: 0, fps: 24, frames: 0 };
+  let params = { width: 0, height: 0, fps: 20, frames: 0 };
   const images = new Map<string, Uint8Array>();
   const sprites: DecodedSvgaSprite[] = [];
 
@@ -207,29 +209,37 @@ export function decodeMovieEntityProtobuf(bytes: Uint8Array): DecodedSvgaMovie {
     }
   }
 
+  const maxSpriteFrames = sprites.reduce((m, s) => Math.max(m, s.frames.length), 0);
+  const resolvedFrames = params.frames > 0 ? params.frames : maxSpriteFrames;
+  const resolvedFps = params.fps > 0 ? params.fps : 20;
+
   return {
     version,
     width: params.width,
     height: params.height,
-    fps: params.fps,
-    frames: params.frames,
+    fps: resolvedFps,
+    frames: resolvedFrames,
     images,
     sprites,
   };
 }
 
 export async function decompressZlib(compressed: Uint8Array): Promise<Uint8Array> {
-  if (typeof DecompressionStream !== 'undefined') {
-    const ds = new DecompressionStream('deflate');
-    const writer = ds.writable.getWriter();
-    const copy = new Uint8Array(compressed.length);
-    copy.set(compressed);
-    writer.write(copy);
-    writer.close();
-    const response = new Response(ds.readable);
-    return new Uint8Array(await response.arrayBuffer());
+  try {
+    return unzlibSync(compressed);
+  } catch {
+    if (typeof DecompressionStream !== 'undefined') {
+      const ds = new DecompressionStream('deflate');
+      const writer = ds.writable.getWriter();
+      const copy = new Uint8Array(compressed.length);
+      copy.set(compressed);
+      writer.write(copy);
+      writer.close();
+      const response = new Response(ds.readable);
+      return new Uint8Array(await response.arrayBuffer());
+    }
+    throw new Error('Zlib decompression failed.');
   }
-  throw new Error('DecompressionStream is not available in this environment.');
 }
 
 export async function decodeSvgaBinary(binary: Uint8Array): Promise<DecodedSvgaMovie> {
@@ -266,8 +276,15 @@ export function renderDecodedSvgaFrame(
     }
     ctx.globalAlpha = Math.max(0, Math.min(1, frame.alpha));
     ctx.transform(a, b, c, d, tx, ty);
-    // Match official SVGAPlayer-Web / SVGAPlayer-Android: draw bitmap at its natural PNG pixel dimensions
-    ctx.drawImage(img, x, y);
+    if (
+      img.naturalWidth > 0 &&
+      img.naturalHeight > 0 &&
+      (Math.abs(width - img.naturalWidth) > 1.5 || Math.abs(height - img.naturalHeight) > 1.5)
+    ) {
+      ctx.drawImage(img, x, y, width, height);
+    } else {
+      ctx.drawImage(img, x, y);
+    }
     ctx.restore();
   }
 }

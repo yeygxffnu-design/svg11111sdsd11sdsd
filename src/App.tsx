@@ -32,6 +32,11 @@ const VideoDownloaderStudio = lazy(() =>
     default: m.VideoDownloaderStudio,
   }))
 );
+const ImageSizeMatcherStudio = lazy(() =>
+  import('./features/image-size-matcher/ImageSizeMatcherStudio').then((m) => ({
+    default: m.ImageSizeMatcherStudio,
+  }))
+);
 const SiteClosedScreen = lazy(() => import('./components/SiteClosedScreen'));
 const ProjectComposerPanel = lazy(() => import('./components/ProjectComposerPanel'));
 const GiftCertificateStudioModal = lazy(() =>
@@ -996,7 +1001,8 @@ export default function App() {
         targetKey &&
         targetKey !== 'svga_genius' &&
         targetKey !== 'svga_studio_pro' &&
-        targetKey !== 'smart_asset_cutter'
+        targetKey !== 'smart_asset_cutter' &&
+        targetKey !== 'image_size_matcher'
       ) {
         const status = getFeatureFreeAttemptsStatus(
           targetKey,
@@ -1876,6 +1882,12 @@ export default function App() {
     settings,
     adminPreviewRole
   );
+  const imageSizeMatcherAttemptStatus = getFeatureFreeAttemptsStatus(
+    'image_size_matcher',
+    currentUser,
+    settings,
+    adminPreviewRole
+  );
   const videoLinksAttemptStatus = getFeatureFreeAttemptsStatus(
     'video_links',
     currentUser,
@@ -2435,6 +2447,7 @@ export default function App() {
         geniusAttemptStatus={geniusAttemptStatus}
         svgaStudioProAttemptStatus={svgaStudioProAttemptStatus}
         smartAssetCutterAttemptStatus={smartAssetCutterAttemptStatus}
+        imageSizeMatcherAttemptStatus={imageSizeMatcherAttemptStatus}
         videoLinksAttemptStatus={videoLinksAttemptStatus}
         videoDownloaderAttemptStatus={videoDownloaderAttemptStatus}
         renderAdminHiddenBadge={renderAdminHiddenBadge}
@@ -2629,6 +2642,17 @@ export default function App() {
             }
           }}
         />
+
+        <section className="view view-full" id="image-size-matcher">
+          {(mountedViews.has('image-size-matcher') || activeView === 'image-size-matcher') && (
+            <Suspense fallback={null}>
+              <ImageSizeMatcherStudio
+                active={activeView === 'image-size-matcher'}
+                isAr={isAr}
+              />
+            </Suspense>
+          )}
+        </section>
 
         <section className="view view-full" id="gift-image">
           {(mountedViews.has('gift-image') || activeView === 'gift-image') && (

@@ -23,12 +23,21 @@ import { hasActiveRegionParts } from '../engine/regionPartsEngine';
 import { estimateSvgaMemoryMB, evaluateWorldTransform } from './math';
 import {
   computeSvgaAffineTransform,
-  dataUrlToBytes,
   encodeSvgaBinary,
   mulMat2D,
   type Mat2D,
   type SvgaSpriteInput,
 } from './svgaEncoder';
+import {
+  areRgbaSignaturesSimilar,
+  computeRgbaThumbSignature,
+  findTightAlphaBounds,
+  optimizeCanvasToPngBytes,
+} from './svgaPngOptimizer';
+import {
+  computeSvgaNativeFrameWithDelta,
+  sampleSvgaNativeFrameByIndex,
+} from './svgaNativeFrames';
 
 interface CroppedPngResult {
   pngBytes: Uint8Array;
@@ -38,14 +47,19 @@ interface CroppedPngResult {
   cropH: number;
   texW: number;
   texH: number;
+  sig: Uint8Array;
 }
 
 /**
- * Tightly crops a transparent canvas around its non-zero alpha bounding box so SVGA effect overlays stay tiny.
+ * Tightly crops a transparent canvas around its non-zero alpha bounding box and optimizes it
+ * via invisible RGB zeroing + adaptive UPNG 8-bit-alpha palette quantization.
  */
 function cropTransparentCanvas(
   sourceCanvas: HTMLCanvasElement,
-  scaleFactor = 1
+  scaleFactor = 1,
+  qualityMode: ExportQualityMode = 'high',
+  kind: 'base' | 'fx' = 'fx',
+  alphaThreshold = 4
 ): CroppedPngResult | null {
   const w = sourceCanvas.width;
   const h = sourceCanvas.height;
@@ -53,48 +67,40 @@ function cropTransparentCanvas(
   if (!ctx) return null;
 
   const imgData = ctx.getImageData(0, 0, w, h).data;
-  let minX = w;
-  let minY = h;
-  let maxX = -1;
-  let maxY = -1;
-
-  for (let y = 0; y < h; y++) {
-    const rowOffset = y * w * 4;
-    for (let x = 0; x < w; x++) {
-      if (imgData[rowOffset + x * 4 + 3] > 5) {
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-      }
-    }
-  }
-
-  if (maxX < minX || maxY < minY) {
+  const bounds = findTightAlphaBounds(imgData, w, h, alphaThreshold);
+  if (!bounds) {
     return null;
   }
 
-  const cropW = maxX - minX + 1;
-  const cropH = maxY - minY + 1;
+  const cropW = bounds.maxX - bounds.minX + 1;
+  const cropH = bounds.maxY - bounds.minY + 1;
   const texW = Math.max(2, Math.round(cropW * scaleFactor));
   const texH = Math.max(2, Math.round(cropH * scaleFactor));
 
   const out = document.createElement('canvas');
   out.width = texW;
   out.height = texH;
-  const octx = out.getContext('2d')!;
+  const octx = out.getContext('2d', { willReadFrequently: true })!;
   octx.imageSmoothingEnabled = true;
   octx.imageSmoothingQuality = 'high';
-  octx.drawImage(sourceCanvas, minX, minY, cropW, cropH, 0, 0, texW, texH);
+  octx.drawImage(sourceCanvas, bounds.minX, bounds.minY, cropW, cropH, 0, 0, texW, texH);
+
+  const sig = computeRgbaThumbSignature(
+    octx.getImageData(0, 0, texW, texH).data,
+    texW,
+    texH,
+    24
+  );
 
   return {
-    pngBytes: dataUrlToBytes(out.toDataURL('image/png')),
-    cropX: minX,
-    cropY: minY,
+    pngBytes: optimizeCanvasToPngBytes(out, { qualityMode, kind }),
+    cropX: bounds.minX,
+    cropY: bounds.minY,
     cropW,
     cropH,
     texW,
     texH,
+    sig,
   };
 }
 
@@ -107,6 +113,8 @@ export interface CompileSvgaParams {
   canvasWidth: number;
   canvasHeight: number;
   durationSec: number;
+  sourceFps?: number | null;
+  sourceFrameCount?: number | null;
   qualityMode: ExportQualityMode;
   layers: EditorLayer[];
   imageCache: Map<string, HTMLImageElement>;
@@ -131,6 +139,8 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
     canvasWidth,
     canvasHeight,
     durationSec,
+    sourceFps,
+    sourceFrameCount,
     qualityMode,
     layers,
     imageCache,
@@ -138,29 +148,57 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
   } = params;
 
   const isHigh = qualityMode === 'high';
-  const safeDur = Math.max(0.2, durationSec);
-  const fps = isHigh ? 30 : qualityMode === 'balanced' ? 18 : 14;
-  const totalFrames = Math.max(12, Math.round(fps * safeDur));
+  const safeDur = Math.max(0.1, durationSec);
+  const hasSourceFps =
+    typeof sourceFps === 'number' && Number.isFinite(sourceFps) && sourceFps >= 1 && sourceFps <= 120;
+  const hasSourceFrames =
+    typeof sourceFrameCount === 'number' && Number.isFinite(sourceFrameCount) && sourceFrameCount >= 1;
+  const fps = hasSourceFps
+    ? isHigh
+      ? Math.round(sourceFps)
+      : qualityMode === 'balanced'
+      ? Math.min(Math.round(sourceFps), 20)
+      : Math.min(Math.round(sourceFps), 15)
+    : isHigh
+    ? 30
+    : qualityMode === 'balanced'
+    ? 18
+    : 14;
+  const sourceDurMatches =
+    hasSourceFps &&
+    hasSourceFrames &&
+    Math.abs(safeDur - sourceFrameCount / sourceFps) < 0.015;
+  const totalFrames =
+    isHigh && sourceDurMatches && hasSourceFrames
+      ? Math.round(sourceFrameCount)
+      : Math.max(hasSourceFrames ? 1 : 12, Math.round(fps * safeDur));
   const baseScale = isHigh ? 1.0 : qualityMode === 'balanced' ? 0.85 : 0.7;
-  const fxScale = isHigh ? 1.0 : qualityMode === 'balanced' ? 0.62 : 0.44;
-  const maxHighTexSide = 1280;
+  const fxScale = isHigh ? 0.88 : qualityMode === 'balanced' ? 0.6 : 0.44;
+  const maxHighTexSide = 960;
+  const bakedFrameDiffThreshold = isHigh ? 1.15 : qualityMode === 'balanced' ? 2.1 : 3.2;
 
-  // Preserve full crisp source detail (up to 2x Retina supersampling) in High Quality mode
-  // without ever upscaling beyond natural image pixels or exceeding mobile-safe texture limits.
+  // Smart adaptive step for pixel-baked overlays (stage transform playback always stays full 30 FPS).
+  const computeBakedStep = (baseStep: number, maxUniqueSamples = 48): number => {
+    return Math.max(baseStep, Math.ceil(totalFrames / maxUniqueSamples));
+  };
+
+  // Preserve crisp source detail (capped at 1.25x instead of 2x/4x-area bloat) in High mode
+  // without upscaling beyond natural image pixels or exceeding mobile-safe texture limits.
   const computeNativeScale = (
     srcW: number,
     srcH: number,
     logicalW: number,
     logicalH: number,
     fallbackScale: number,
-    maxSide = maxHighTexSide
+    maxSide = maxHighTexSide,
+    maxUpscale = 1.25
   ): number => {
     if (!isHigh) return fallbackScale;
     const natRatio = Math.max(
       srcW / Math.max(1, logicalW),
       srcH / Math.max(1, logicalH)
     );
-    const desired = Math.min(2.0, Math.max(1.0, natRatio));
+    const desired = Math.min(maxUpscale, Math.max(1.0, natRatio));
     const sideCap = maxSide / Math.max(1, logicalW, logicalH);
     return Math.max(0.5, Math.min(desired, sideCap));
   };
@@ -249,15 +287,29 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
     const img = imageCache.get(layer.imageSrc);
     if (!img || !img.complete) continue;
     if (computeLayerEffectFlags(layer).hasDisplacement) continue;
-    const effBaseScale = computeNativeScale(
-      img.naturalWidth || layer.width,
-      img.naturalHeight || layer.height,
-      layer.width,
-      layer.height,
-      baseScale
-    );
-    const w = Math.max(8, Math.round(layer.width * effBaseScale));
-    const h = Math.max(8, Math.round(layer.height * effBaseScale));
+    const isNativeSvga = Boolean(layer.svgaSourceFrames?.length);
+    let w: number;
+    let h: number;
+    if (isNativeSvga && isHigh) {
+      w = Math.max(1, Math.round(layer.svgaNativeTexWidth || img.naturalWidth || layer.width));
+      h = Math.max(1, Math.round(layer.svgaNativeTexHeight || img.naturalHeight || layer.height));
+    } else if (isNativeSvga) {
+      const natW = layer.svgaNativeTexWidth || img.naturalWidth || layer.width;
+      const natH = layer.svgaNativeTexHeight || img.naturalHeight || layer.height;
+      const scaleFactor = qualityMode === 'balanced' ? 0.85 : 0.7;
+      w = Math.max(1, Math.round(natW * scaleFactor));
+      h = Math.max(1, Math.round(natH * scaleFactor));
+    } else {
+      const effBaseScale = computeNativeScale(
+        img.naturalWidth || layer.width,
+        img.naturalHeight || layer.height,
+        layer.width,
+        layer.height,
+        baseScale
+      );
+      w = Math.max(8, Math.round(layer.width * effBaseScale));
+      h = Math.max(8, Math.round(layer.height * effBaseScale));
+    }
     const prev = baseMaxDimBySrc.get(layer.imageSrc);
     if (prev) {
       prev.w = Math.max(prev.w, w);
@@ -289,11 +341,13 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
     string,
     Array<{
       key: string;
+      cropX: number;
+      cropY: number;
+      cropW: number;
+      cropH: number;
       texW: number;
       texH: number;
       padPx: number;
-      logicalW: number;
-      logicalH: number;
       startF: number;
       endF: number;
     }>
@@ -360,7 +414,7 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
           })
         );
         const padPx = Math.min(180, Math.max(48, Math.round(maxReachPx + 24)));
-        const flameStep = isHigh ? 1 : qualityMode === 'compact' ? 3 : 2;
+        const flameStep = computeBakedStep(isHigh ? 2 : qualityMode === 'compact' ? 4 : 3, 36);
         const sampleCount = Math.ceil(totalFrames / flameStep);
 
         const flameSig = `${placement}|${layer.width}x${layer.height}|${fxScale}|${safeDur}|${totalFrames}|${JSON.stringify(
@@ -379,6 +433,18 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
           let flameMemKB = 0;
           let maxTexW = 0;
           let maxTexH = 0;
+          let prevSig: Uint8Array | null = null;
+          let prevCropKey: {
+            imageKey: string;
+            cropX: number;
+            cropY: number;
+            cropW: number;
+            cropH: number;
+            texW: number;
+            texH: number;
+            frames: SvgaSpriteInput['frames'];
+            sliceRef: (typeof cachedSlices)[number];
+          } | null = null;
 
           for (let s = 0; s < sampleCount; s++) {
             const startF = s * flameStep;
@@ -389,8 +455,61 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
             fctx.clearRect(0, 0, flameCanvas.width, flameCanvas.height);
             renderFlameOverlayOnly(fctx, layer, tSample, safeDur, padPx, placement);
 
-            const cropped = cropTransparentCanvas(flameCanvas, fxScale);
-            if (!cropped) continue;
+            const cropped = cropTransparentCanvas(flameCanvas, fxScale, qualityMode, 'fx');
+            if (!cropped) {
+              prevSig = null;
+              prevCropKey = null;
+              continue;
+            }
+
+            const canReusePrev =
+              prevCropKey &&
+              prevSig &&
+              Math.abs(cropped.cropX - prevCropKey.cropX) <= 3 &&
+              Math.abs(cropped.cropY - prevCropKey.cropY) <= 3 &&
+              Math.abs(cropped.cropW - prevCropKey.cropW) <= 4 &&
+              Math.abs(cropped.cropH - prevCropKey.cropH) <= 4 &&
+              areRgbaSignaturesSimilar(prevSig, cropped.sig, bakedFrameDiffThreshold);
+
+            if (canReusePrev && prevCropKey) {
+              for (let f = startF; f < endF; f++) {
+                const tSec = (f / totalFrames) * safeDur;
+                const anim = evaluateWorldTransform(layer, layers, tSec, safeDur);
+                const tr = computeSvgaAffineTransform({
+                  tx: anim.tx,
+                  ty: anim.ty,
+                  width: layer.width,
+                  height: layer.height,
+                  anchorXPercent: layer.anchorX,
+                  anchorYPercent: layer.anchorY,
+                  scale: anim.scale,
+                  scaleX: anim.scaleX,
+                  scaleY: anim.scaleY,
+                  skewXDeg: anim.skewXDeg,
+                  skewYDeg: anim.skewYDeg,
+                  rotationDeg: anim.rotationDeg,
+                  flipX: layer.flipX,
+                  flipY: layer.flipY,
+                  padPx,
+                  offsetX: prevCropKey.cropX,
+                  offsetY: prevCropKey.cropY,
+                  logicalWidth: prevCropKey.cropW,
+                  logicalHeight: prevCropKey.cropH,
+                  texWidth: prevCropKey.texW,
+                  texHeight: prevCropKey.texH,
+                });
+                prevCropKey.frames[f] = {
+                  alpha: Math.max(0, Math.min(1, anim.opacity)),
+                  x: 0,
+                  y: 0,
+                  width: prevCropKey.texW,
+                  height: prevCropKey.texH,
+                  ...tr,
+                };
+              }
+              prevCropKey.sliceRef.endF = endF;
+              continue;
+            }
 
             const prefix = placement === 'behind' ? 'fx_flame_back' : 'fx_flame_front';
             const dedup = registerOrDeduplicatePng(`${prefix}_${layerNum}_${s}`, cropped.pngBytes);
@@ -439,7 +558,7 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
               height: cropped.texH,
               frames,
             });
-            cachedSlices.push({
+            const sliceEntry = {
               key: dedup.imageKey,
               cropX: cropped.cropX,
               cropY: cropped.cropY,
@@ -450,7 +569,20 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
               padPx,
               startF,
               endF,
-            });
+            };
+            cachedSlices.push(sliceEntry);
+            prevSig = cropped.sig;
+            prevCropKey = {
+              imageKey: dedup.imageKey,
+              cropX: cropped.cropX,
+              cropY: cropped.cropY,
+              cropW: cropped.cropW,
+              cropH: cropped.cropH,
+              texW: cropped.texW,
+              texH: cropped.texH,
+              frames,
+              sliceRef: sliceEntry,
+            };
             if (dedup.isNew) {
               registerUniqueTex(dedup.imageKey, cropped.texW, cropped.texH);
               flameSlices++;
@@ -549,7 +681,7 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
           gctx.imageSmoothingQuality = 'high';
           renderOuterGlowOnly(gctx, layer, img, safeDur * 0.25, padPx);
 
-          const croppedGlow = cropTransparentCanvas(glowCanvas, fxScale);
+          const croppedGlow = cropTransparentCanvas(glowCanvas, fxScale, qualityMode, 'fx');
           if (croppedGlow) {
             const dedup = registerOrDeduplicatePng(`fx_glow_${layerNum}`, croppedGlow.pngBytes);
             cachedGlow = { key: dedup.imageKey, w: croppedGlow.texW, h: croppedGlow.texH };
@@ -685,7 +817,11 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
           bctx.imageSmoothingEnabled = true;
           bctx.imageSmoothingQuality = 'high';
           bctx.drawImage(img, 0, 0, w, h);
-          const rawPngBytes = dataUrlToBytes(off.toDataURL('image/png'));
+          const rawPngBytes = optimizeCanvasToPngBytes(off, {
+            qualityMode,
+            kind: 'base',
+            protectGradients: isHigh,
+          });
           const dedup = registerOrDeduplicatePng(`base_${layerNum}`, rawPngBytes);
           baseTex = { key: dedup.imageKey, pngBytes: rawPngBytes, w, h };
           baseTextureCache.set(cacheKey, baseTex);
@@ -706,9 +842,58 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
         }
 
         const frames: SvgaSpriteInput['frames'] = [];
+        const hasNativeFrames = Boolean(layer.svgaSourceFrames?.length);
         for (let f = 0; f < totalFrames; f++) {
           const tSec = (f / totalFrames) * safeDur;
           const anim = evaluateWorldTransform(layer, layers, tSec, safeDur);
+          if (hasNativeFrames) {
+            const nativeFr = sampleSvgaNativeFrameByIndex(layer, f, totalFrames);
+            if (!nativeFr) {
+              frames.push(makeEmptyFrame());
+              continue;
+            }
+            const evaluated = computeSvgaNativeFrameWithDelta(layer, nativeFr, anim);
+            if (evaluated.alpha <= 0.0005) {
+              frames.push(makeEmptyFrame());
+              continue;
+            }
+            const natTexW = layer.svgaNativeTexWidth || img.naturalWidth || baseTex.w;
+            const natTexH = layer.svgaNativeTexHeight || img.naturalHeight || baseTex.h;
+            const drawW =
+              evaluated.width > 0 && natTexW > 0 && Math.abs(evaluated.width - natTexW) > 1.5
+                ? evaluated.width
+                : natTexW;
+            const drawH =
+              evaluated.height > 0 && natTexH > 0 && Math.abs(evaluated.height - natTexH) > 1.5
+                ? evaluated.height
+                : natTexH;
+            const sX = drawW / Math.max(1, baseTex.w);
+            const sY = drawH / Math.max(1, baseTex.h);
+            const mat =
+              Math.abs(evaluated.x) > 0.001 ||
+              Math.abs(evaluated.y) > 0.001 ||
+              Math.abs(sX - 1) > 0.001 ||
+              Math.abs(sY - 1) > 0.001
+                ? mulMat2D(evaluated.mat, {
+                    a: sX,
+                    b: 0,
+                    c: 0,
+                    d: sY,
+                    tx: evaluated.x,
+                    ty: evaluated.y,
+                  })
+                : evaluated.mat;
+            frames.push({
+              alpha: evaluated.alpha,
+              x: 0,
+              y: 0,
+              width: baseTex.w,
+              height: baseTex.h,
+              ...mat,
+              clipPath: evaluated.clipPath,
+            });
+            continue;
+          }
           const tr = computeSvgaAffineTransform({
             tx: anim.tx,
             ty: anim.ty,
@@ -780,18 +965,18 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
               logicalW,
               logicalH,
               1.0,
-              1024
+              768,
+              1.0
             )
           : hasMeshDeform || hasFlameActive
-          ? Math.min(0.85, baseScale)
+          ? Math.min(0.78, baseScale)
           : fxScale;
         const texW = Math.max(8, Math.round(logicalW * deformScale));
         const texH = Math.max(8, Math.round(logicalH * deformScale));
-        const waveStep = isHigh
-          ? 1
-          : hasMeshDeform || hasPixelOtherFx
-          ? 3
-          : 4;
+        const waveStep = computeBakedStep(
+          isHigh ? 2 : hasMeshDeform || hasPixelOtherFx ? 3 : 4,
+          isHigh ? 40 : qualityMode === 'balanced' ? 24 : 16
+        );
         const sampleCount = Math.ceil(totalFrames / waveStep);
 
         const waveSig = `${layer.imageSrc}|${layer.width}x${layer.height}|${texW}x${texH}|${padPx}|${safeDur}|${totalFrames}|${JSON.stringify(
@@ -811,11 +996,22 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
           const off = document.createElement('canvas');
           off.width = texW;
           off.height = texH;
-          const octx = off.getContext('2d')!;
+          const octx = off.getContext('2d', { willReadFrequently: true })!;
           octx.imageSmoothingEnabled = true;
           octx.imageSmoothingQuality = 'high';
           let waveMem = 0;
           let count = 0;
+          let prevSig: Uint8Array | null = null;
+          let prevWaveRef: {
+            cropX: number;
+            cropY: number;
+            cropW: number;
+            cropH: number;
+            texW: number;
+            texH: number;
+            frames: SvgaSpriteInput['frames'];
+            sliceRef: (typeof cachedWaves)[number];
+          } | null = null;
 
           for (let s = 0; s < sampleCount; s++) {
             const startF = s * waveStep;
@@ -830,8 +1026,69 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
               sweep: bakeSweepIntoWave ? layer.sweep : { ...layer.sweep, enabled: false },
             };
             renderImageLayerWithEffects(octx, waveOnlyLayer, img, tSample, safeDur, padPx, deformScale, false, false);
-            const rawWaveBytes = dataUrlToBytes(off.toDataURL('image/png'));
-            const dedup = registerOrDeduplicatePng(`fx_wave_${layerNum}_${s}`, rawWaveBytes);
+
+            // Tightly crop transparent padding around every deformed/warped frame with exact coordinate re-projection
+            const cropped = cropTransparentCanvas(off, 1, qualityMode, 'fx', 3);
+            if (!cropped) {
+              prevSig = null;
+              prevWaveRef = null;
+              continue;
+            }
+            const logicalCropX = cropped.cropX / deformScale;
+            const logicalCropY = cropped.cropY / deformScale;
+            const logicalCropW = cropped.cropW / deformScale;
+            const logicalCropH = cropped.cropH / deformScale;
+
+            const canReusePrev =
+              prevWaveRef &&
+              prevSig &&
+              Math.abs(logicalCropX - prevWaveRef.cropX) <= 2.5 &&
+              Math.abs(logicalCropY - prevWaveRef.cropY) <= 2.5 &&
+              Math.abs(logicalCropW - prevWaveRef.cropW) <= 3.5 &&
+              Math.abs(logicalCropH - prevWaveRef.cropH) <= 3.5 &&
+              areRgbaSignaturesSimilar(prevSig, cropped.sig, bakedFrameDiffThreshold);
+
+            if (canReusePrev && prevWaveRef) {
+              for (let f = startF; f < endF; f++) {
+                const tSec = (f / totalFrames) * safeDur;
+                const anim = evaluateWorldTransform(layer, layers, tSec, safeDur);
+                const tr = computeSvgaAffineTransform({
+                  tx: anim.tx,
+                  ty: anim.ty,
+                  width: layer.width,
+                  height: layer.height,
+                  anchorXPercent: layer.anchorX,
+                  anchorYPercent: layer.anchorY,
+                  scale: anim.scale,
+                  scaleX: anim.scaleX,
+                  scaleY: anim.scaleY,
+                  skewXDeg: anim.skewXDeg,
+                  skewYDeg: anim.skewYDeg,
+                  rotationDeg: anim.rotationDeg,
+                  flipX: layer.flipX,
+                  flipY: layer.flipY,
+                  padPx,
+                  offsetX: prevWaveRef.cropX,
+                  offsetY: prevWaveRef.cropY,
+                  logicalWidth: prevWaveRef.cropW,
+                  logicalHeight: prevWaveRef.cropH,
+                  texWidth: prevWaveRef.texW,
+                  texHeight: prevWaveRef.texH,
+                });
+                prevWaveRef.frames[f] = {
+                  alpha: anim.opacity,
+                  x: 0,
+                  y: 0,
+                  width: prevWaveRef.texW,
+                  height: prevWaveRef.texH,
+                  ...tr,
+                };
+              }
+              prevWaveRef.sliceRef.endF = endF;
+              continue;
+            }
+
+            const dedup = registerOrDeduplicatePng(`fx_wave_${layerNum}_${s}`, cropped.pngBytes);
 
             const frames: SvgaSpriteInput['frames'] = Array.from({ length: totalFrames }, makeEmptyFrame);
             for (let f = startF; f < endF; f++) {
@@ -853,34 +1110,50 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
                 flipX: layer.flipX,
                 flipY: layer.flipY,
                 padPx,
-                logicalWidth: logicalW,
-                logicalHeight: logicalH,
-                texWidth: texW,
-                texHeight: texH,
+                offsetX: logicalCropX,
+                offsetY: logicalCropY,
+                logicalWidth: logicalCropW,
+                logicalHeight: logicalCropH,
+                texWidth: cropped.texW,
+                texHeight: cropped.texH,
               });
-              frames[f] = { alpha: anim.opacity, x: 0, y: 0, width: texW, height: texH, ...tr };
+              frames[f] = { alpha: anim.opacity, x: 0, y: 0, width: cropped.texW, height: cropped.texH, ...tr };
             }
 
             sprites.push({
               imageKey: dedup.imageKey,
               pngBytes: dedup.pngBytes,
-              width: texW,
-              height: texH,
+              width: cropped.texW,
+              height: cropped.texH,
               frames,
             });
-            cachedWaves.push({
+            const sliceEntry = {
               key: dedup.imageKey,
-              texW,
-              texH,
+              cropX: logicalCropX,
+              cropY: logicalCropY,
+              cropW: logicalCropW,
+              cropH: logicalCropH,
+              texW: cropped.texW,
+              texH: cropped.texH,
               padPx,
-              logicalW,
-              logicalH,
               startF,
               endF,
-            });
+            };
+            cachedWaves.push(sliceEntry);
+            prevSig = cropped.sig;
+            prevWaveRef = {
+              cropX: logicalCropX,
+              cropY: logicalCropY,
+              cropW: logicalCropW,
+              cropH: logicalCropH,
+              texW: cropped.texW,
+              texH: cropped.texH,
+              frames,
+              sliceRef: sliceEntry,
+            };
             if (dedup.isNew) {
-              registerUniqueTex(dedup.imageKey, texW, texH);
-              waveMem += Math.round((texW * texH * 4) / 1024);
+              registerUniqueTex(dedup.imageKey, cropped.texW, cropped.texH);
+              waveMem += Math.round((cropped.texW * cropped.texH * 4) / 1024);
               count++;
             }
           }
@@ -916,8 +1189,10 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
                 flipX: layer.flipX,
                 flipY: layer.flipY,
                 padPx: sl.padPx,
-                logicalWidth: sl.logicalW,
-                logicalHeight: sl.logicalH,
+                offsetX: sl.cropX,
+                offsetY: sl.cropY,
+                logicalWidth: sl.cropW,
+                logicalHeight: sl.cropH,
                 texWidth: sl.texW,
                 texHeight: sl.texH,
               });
@@ -936,7 +1211,7 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
 
       // 1c. SWEEP LIGHT (扫光) for non-deformed layers (shared across duplicated & mirrored layers!):
       if (!hasDisplacement && layer.sweep.enabled && layer.sweep.clipped) {
-        const sweepStep = isHigh ? 1 : qualityMode === 'compact' ? 3 : 2;
+        const sweepStep = computeBakedStep(isHigh ? 2 : qualityMode === 'compact' ? 4 : 3, 36);
         const sampleCount = Math.ceil(totalFrames / sweepStep);
         const sweepSig = `${layer.imageSrc}|${layer.width}x${layer.height}|${fxScale}|${safeDur}|${totalFrames}|${JSON.stringify(
           layer.sweep
@@ -954,6 +1229,17 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
           let sweepMemKB = 0;
           let maxTexW = 0;
           let maxTexH = 0;
+          let prevSig: Uint8Array | null = null;
+          let prevSweepRef: {
+            cropX: number;
+            cropY: number;
+            cropW: number;
+            cropH: number;
+            texW: number;
+            texH: number;
+            frames: SvgaSpriteInput['frames'];
+            sliceRef: (typeof cachedSweep)[number];
+          } | null = null;
 
           for (let s = 0; s < sampleCount; s++) {
             const startF = s * sweepStep;
@@ -962,14 +1248,69 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
             const tSample = (midF / totalFrames) * safeDur;
 
             if (!isSweepActiveAtTime(layer.sweep, tSample, safeDur)) {
+              prevSig = null;
+              prevSweepRef = null;
               continue;
             }
 
             sctx.clearRect(0, 0, sweepCanvas.width, sweepCanvas.height);
             renderSweepOverlayOnly(sctx, layer, img, tSample, safeDur);
 
-            const cropped = cropTransparentCanvas(sweepCanvas, fxScale);
-            if (!cropped) continue;
+            const cropped = cropTransparentCanvas(sweepCanvas, fxScale, qualityMode, 'fx');
+            if (!cropped) {
+              prevSig = null;
+              prevSweepRef = null;
+              continue;
+            }
+
+            const canReusePrev =
+              prevSweepRef &&
+              prevSig &&
+              Math.abs(cropped.cropX - prevSweepRef.cropX) <= 2 &&
+              Math.abs(cropped.cropY - prevSweepRef.cropY) <= 2 &&
+              Math.abs(cropped.cropW - prevSweepRef.cropW) <= 3 &&
+              Math.abs(cropped.cropH - prevSweepRef.cropH) <= 3 &&
+              areRgbaSignaturesSimilar(prevSig, cropped.sig, bakedFrameDiffThreshold);
+
+            if (canReusePrev && prevSweepRef) {
+              for (let f = startF; f < endF; f++) {
+                const tSec = (f / totalFrames) * safeDur;
+                if (!isSweepActiveAtTime(layer.sweep, tSec, safeDur)) continue;
+                const anim = evaluateWorldTransform(layer, layers, tSec, safeDur);
+                const tr = computeSvgaAffineTransform({
+                  tx: anim.tx,
+                  ty: anim.ty,
+                  width: layer.width,
+                  height: layer.height,
+                  anchorXPercent: layer.anchorX,
+                  anchorYPercent: layer.anchorY,
+                  scale: anim.scale,
+                  scaleX: anim.scaleX,
+                  scaleY: anim.scaleY,
+                  skewXDeg: anim.skewXDeg,
+                  skewYDeg: anim.skewYDeg,
+                  rotationDeg: anim.rotationDeg,
+                  flipX: layer.flipX,
+                  flipY: layer.flipY,
+                  offsetX: prevSweepRef.cropX,
+                  offsetY: prevSweepRef.cropY,
+                  logicalWidth: prevSweepRef.cropW,
+                  logicalHeight: prevSweepRef.cropH,
+                  texWidth: prevSweepRef.texW,
+                  texHeight: prevSweepRef.texH,
+                });
+                prevSweepRef.frames[f] = {
+                  alpha: Math.max(0, Math.min(1, anim.opacity)),
+                  x: 0,
+                  y: 0,
+                  width: prevSweepRef.texW,
+                  height: prevSweepRef.texH,
+                  ...tr,
+                };
+              }
+              prevSweepRef.sliceRef.endF = endF;
+              continue;
+            }
 
             const dedup = registerOrDeduplicatePng(`fx_sweep_${layerNum}_${s}`, cropped.pngBytes);
 
@@ -1017,7 +1358,7 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
               height: cropped.texH,
               frames,
             });
-            cachedSweep.push({
+            const sliceEntry = {
               key: dedup.imageKey,
               cropX: cropped.cropX,
               cropY: cropped.cropY,
@@ -1027,7 +1368,19 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
               texH: cropped.texH,
               startF,
               endF,
-            });
+            };
+            cachedSweep.push(sliceEntry);
+            prevSig = cropped.sig;
+            prevSweepRef = {
+              cropX: cropped.cropX,
+              cropY: cropped.cropY,
+              cropW: cropped.cropW,
+              cropH: cropped.cropH,
+              texW: cropped.texW,
+              texH: cropped.texH,
+              frames,
+              sliceRef: sliceEntry,
+            };
             if (dedup.isNew) {
               registerUniqueTex(dedup.imageKey, cropped.texW, cropped.texH);
               sweepSlices++;
@@ -1108,7 +1461,7 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
         let emitBytes: Uint8Array = new Uint8Array(0);
         if (!cachedStatic) {
           const staticSweep = renderStaticSweepBeamTexture(layer.sweep, layer.width, layer.height, fxScale);
-          const rawSweepBytes = dataUrlToBytes(staticSweep.canvas.toDataURL('image/png'));
+          const rawSweepBytes = optimizeCanvasToPngBytes(staticSweep.canvas, { qualityMode, kind: 'fx' });
           const dedup = registerOrDeduplicatePng(`fx_sweep_${layerNum}`, rawSweepBytes);
           const sweepTexW = staticSweep.canvas.width;
           const sweepTexH = staticSweep.canvas.height;
@@ -1263,10 +1616,11 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
             firstSeqImg?.naturalHeight || layer.height,
             layer.width,
             layer.height,
-            1.0,
-            1024
+            0.9,
+            768,
+            1.0
           )
-        : fxScale * 1.15;
+        : fxScale * 1.1;
       const texW = Math.max(16, Math.round(layer.width * seqScale));
       const texH = Math.max(16, Math.round(layer.height * seqScale));
       const off = document.createElement('canvas');
@@ -1295,7 +1649,7 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
           octx.drawImage(img, 0, 0, texW, texH);
           octx.filter = 'none';
 
-          const rawPngBytes = dataUrlToBytes(off.toDataURL('image/png'));
+          const rawPngBytes = optimizeCanvasToPngBytes(off, { qualityMode, kind: 'fx' });
           const dedup = registerOrDeduplicatePng(`seq_${layerNum}_f${uIdx}`, rawPngBytes);
           cachedSeq = { key: dedup.imageKey, texW, texH };
           seqFrameCache.set(seqSig, cachedSeq);
@@ -1360,9 +1714,9 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
       const p = layer.particle;
       const customImg =
         p.shape === 'custom' && p.customImageSrc ? imageCache.get(p.customImageSrc) ?? null : null;
-      const glyphSize = isHigh ? (customImg ? 128 : 64) : customImg ? 64 : 32;
+      const glyphSize = isHigh ? (customImg ? 96 : 56) : customImg ? 64 : 32;
       const glyphCanvas = renderParticleGlyphTexture(p.shape, p.color, glyphSize, customImg);
-      const glyphBytes = dataUrlToBytes(glyphCanvas.toDataURL('image/png'));
+      const glyphBytes = optimizeCanvasToPngBytes(glyphCanvas, { qualityMode, kind: 'fx' });
       const glyphKey = `fx_pt_${layerNum}_${p.shape}`;
 
       const perFrameInstances = Array.from({ length: totalFrames }, (_, f) => {
@@ -1428,7 +1782,7 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
       const sctx = stageCanvas.getContext('2d', { willReadFrequently: true })!;
       renderStaticTyndallBeam(sctx, light, canvasWidth, canvasHeight, layer.opacity);
 
-      const cropped = cropTransparentCanvas(stageCanvas, fxScale);
+      const cropped = cropTransparentCanvas(stageCanvas, fxScale, qualityMode, 'fx');
       if (!cropped) continue;
 
       const ox = (light.originX / 100) * canvasWidth;
@@ -1497,7 +1851,7 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
 
     // 5. PROCEDURAL LIGHTNING (闪电) — compact cropped electric arc frames
     if (layer.type === 'lightning' && layer.lightning && layer.lightning.channels.length > 0) {
-      const boltStep = isHigh ? 1 : 3;
+      const boltStep = computeBakedStep(isHigh ? 2 : qualityMode === 'compact' ? 4 : 3, 36);
       const sampleCount = Math.ceil(totalFrames / boltStep);
       const stageCanvas = document.createElement('canvas');
       stageCanvas.width = canvasWidth;
@@ -1519,7 +1873,7 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
         lctx.clearRect(0, 0, canvasWidth, canvasHeight);
         renderSingleLightningLayer(lctx, layer, tSample, safeDur);
 
-        const cropped = cropTransparentCanvas(stageCanvas, fxScale);
+        const cropped = cropTransparentCanvas(stageCanvas, fxScale, qualityMode, 'fx');
         if (!cropped) continue;
 
         const texScaleX = cropped.cropW / Math.max(1, cropped.texW);
@@ -1591,6 +1945,10 @@ export async function compileProjectToSvga(params: CompileSvgaParams): Promise<S
       effectsOnlyRendered: true,
       seamlessLoop: true,
       mobileExactCoords: true,
+      smartPngQuantized: true,
+      croppedDeformFrames: true,
+      perceptualFrameDedup: true,
+      zlibLevel: 9,
     },
     null,
     2

@@ -14,6 +14,7 @@ import {
   Layers,
   Link2,
   Loader2,
+  Maximize2,
   Menu,
   MessageCircle,
   MonitorDown,
@@ -120,6 +121,7 @@ export interface AppNavbarProps {
   geniusAttemptStatus: AttemptStatus;
   svgaStudioProAttemptStatus: AttemptStatus;
   smartAssetCutterAttemptStatus: AttemptStatus;
+  imageSizeMatcherAttemptStatus: AttemptStatus;
   videoLinksAttemptStatus: AttemptStatus;
   videoDownloaderAttemptStatus: AttemptStatus;
   renderAdminHiddenBadge: (viewId: string) => React.ReactNode;
@@ -194,6 +196,7 @@ export function AppNavbar(props: AppNavbarProps) {
     geniusAttemptStatus,
     svgaStudioProAttemptStatus,
     smartAssetCutterAttemptStatus,
+    imageSizeMatcherAttemptStatus,
     videoLinksAttemptStatus,
     videoDownloaderAttemptStatus,
     renderAdminHiddenBadge,
@@ -423,6 +426,19 @@ export function AppNavbar(props: AppNavbarProps) {
       visible: isNavbarFeatureVisibleToUser('smart-asset-cutter', currentUser, settings, adminPreviewRole),
       isActive: activeView === 'smart-asset-cutter',
       attemptStatus: smartAssetCutterAttemptStatus,
+    },
+    {
+      key: 'image-size-matcher',
+      id: 'imageSizeMatcherNavBtn',
+      dataV: 'image-size-matcher',
+      label: isAr ? 'مطابقة المقاسات' : 'Size Matcher',
+      title: isAr
+        ? 'مطابقة مقاسات وصيغ الصور بالجملة مع صورة مرجعية واحدة (PRO IMAGE SIZE MATCHER)'
+        : 'PRO Image Size Matcher — Match batch image dimensions to a reference image',
+      icon: <Maximize2 size={12.5} style={{ color: '#a78bfa', flexShrink: 0 }} />,
+      visible: isNavbarFeatureVisibleToUser('image-size-matcher', currentUser, settings, adminPreviewRole),
+      isActive: activeView === 'image-size-matcher',
+      attemptStatus: imageSizeMatcherAttemptStatus,
     },
     {
       key: 'video-links',

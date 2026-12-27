@@ -8,6 +8,7 @@ import type {
   TyndallLightConfig,
 } from '../types/svga';
 import { evaluateWorldTransform, mulberry32, sampleGuidePath } from '../utils/math';
+import { computeSvgaNativeFrameWithDelta, sampleSvgaNativeFrame } from '../utils/svgaNativeFrames';
 import {
   applyWaveDisplacementToGrid,
   computeDeformedMeshGrid,
@@ -1460,6 +1461,72 @@ export function renderComposition(ctx: CanvasRenderingContext2D, opts: RenderOpt
         opts.canvasTool === 'hair-mask' ||
         opts.canvasTool === 'hair-path' ||
         opts.canvasTool === 'flame-path');
+
+    // Imported SVGA sprite with authentic frame-by-frame timeline (exact matrix, alpha, visibility & clipPath)
+    if (layer.type === 'image' && layer.imageSrc && layer.svgaSourceFrames?.length) {
+      const img = imageCache.get(layer.imageSrc);
+      if (!img || !img.complete) continue;
+      const nativeFr = sampleSvgaNativeFrame(layer, timeSec, durationSec);
+      if (!nativeFr) continue;
+      const evaluated = computeSvgaNativeFrameWithDelta(layer, nativeFr, anim);
+      if (evaluated.alpha <= 0.001) continue;
+
+      const drawW =
+        evaluated.width > 0 && img.naturalWidth > 0 && Math.abs(evaluated.width - img.naturalWidth) > 1.5
+          ? evaluated.width
+          : img.naturalWidth || layer.width;
+      const drawH =
+        evaluated.height > 0 && img.naturalHeight > 0 && Math.abs(evaluated.height - img.naturalHeight) > 1.5
+          ? evaluated.height
+          : img.naturalHeight || layer.height;
+
+      const hasExtraEffects =
+        layer.glow.enabled ||
+        layer.sweep.enabled ||
+        layer.displacement.enabled ||
+        Boolean(layer.skeleton?.enabled && layer.skeleton.joints.length >= 2) ||
+        Boolean(layer.other?.flame.paths.some((p) => !p.hidden && p.points.length >= 2)) ||
+        Boolean(layer.other?.flash.enabled || layer.other?.glitch.enabled);
+
+      ctx.save();
+      if (evaluated.clipPath && typeof Path2D !== 'undefined') {
+        try {
+          ctx.clip(new Path2D(evaluated.clipPath));
+        } catch {}
+      }
+      ctx.globalAlpha = evaluated.alpha;
+      ctx.transform(
+        evaluated.mat.a,
+        evaluated.mat.b,
+        evaluated.mat.c,
+        evaluated.mat.d,
+        evaluated.mat.tx,
+        evaluated.mat.ty
+      );
+      if (!hasExtraEffects) {
+        if (evaluated.width > 0 && evaluated.height > 0) {
+          ctx.drawImage(img, evaluated.x, evaluated.y, drawW, drawH);
+        } else {
+          ctx.drawImage(img, evaluated.x, evaluated.y);
+        }
+      } else {
+        // Render layer effects inside exact sprite coordinate frame
+        ctx.translate(evaluated.x, evaluated.y);
+        ctx.scale(drawW / Math.max(1, layer.width), drawH / Math.max(1, layer.height));
+        renderImageLayerWithEffects(
+          ctx,
+          layer,
+          img,
+          timeSec,
+          durationSec,
+          0,
+          1,
+          isEditingSelectedRig
+        );
+      }
+      ctx.restore();
+      continue;
+    }
 
     ctx.save();
     ctx.translate(anim.tx + ax, anim.ty + ay);

@@ -2325,9 +2325,13 @@ function configurePersistentDesktopStorage() {
     app.commandLine.appendSwitch('disk-cache-size', String(1536 * 1024 * 1024));
     app.commandLine.appendSwitch('media-cache-size', String(1024 * 1024 * 1024));
     app.commandLine.appendSwitch('enable-gpu-rasterization');
+    app.commandLine.appendSwitch('enable-gpu-compositing');
     app.commandLine.appendSwitch('ignore-gpu-blocklist');
     app.commandLine.appendSwitch('enable-zero-copy');
     app.commandLine.appendSwitch('enable-accelerated-2d-canvas');
+    app.commandLine.appendSwitch('enable-accelerated-mjpeg-decode');
+    app.commandLine.appendSwitch('enable-parallel-downloading');
+    app.commandLine.appendSwitch('enable-features', 'CanvasOopRasterization');
     app.commandLine.appendSwitch('force_high_performance_gpu');
     app.commandLine.appendSwitch('js-flags', '--max-old-space-size=4096');
   } catch (_) {}
@@ -2419,142 +2423,295 @@ ${generateEmbeddedDesktopVideoDownloaderRuntimeJs()}
 
 function registerNativeAppProtocol(distDir) {
   const rootFull = path.resolve(distDir);
+  const resolvedPathCache = new Map();
+  const staticFileCache = new Map();
+  const MAX_CACHE_BYTES = 64 * 1024 * 1024;
+  const MAX_CACHE_ENTRY_BYTES = 4 * 1024 * 1024;
+  let cachedBytes = 0;
+
+  async function statFileIfExists(p) {
+    try {
+      const s = await fs.promises.stat(p);
+      return s.isFile() ? s : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function statDirIfExists(p) {
+    try {
+      const s = await fs.promises.stat(p);
+      return s.isDirectory() ? s : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function getCachedBuffer(filePath) {
+    const entry = staticFileCache.get(filePath);
+    if (!entry) return null;
+    staticFileCache.delete(filePath);
+    staticFileCache.set(filePath, entry);
+    return entry;
+  }
+
+  function setCachedBuffer(filePath, buf, mime, cacheControl) {
+    if (!buf || buf.length === 0 || buf.length > MAX_CACHE_ENTRY_BYTES) return;
+    if (staticFileCache.has(filePath)) {
+      cachedBytes -= staticFileCache.get(filePath).buf.length;
+      staticFileCache.delete(filePath);
+    }
+    while (cachedBytes + buf.length > MAX_CACHE_BYTES && staticFileCache.size > 0) {
+      const oldestKey = staticFileCache.keys().next().value;
+      const oldest = staticFileCache.get(oldestKey);
+      staticFileCache.delete(oldestKey);
+      if (oldest) cachedBytes -= oldest.buf.length;
+    }
+    staticFileCache.set(filePath, { buf, mime, cacheControl });
+    cachedBytes += buf.length;
+  }
+
+  setImmediate(() => {
+    const warmTargets = [
+      'index.html',
+      path.join('svga-studio-pro', 'index.html'),
+      path.join('svga-genius', 'index.html'),
+    ];
+    for (const rel of warmTargets) {
+      const full = path.resolve(rootFull, rel);
+      if (!full.startsWith(rootFull)) continue;
+      fs.promises
+        .readFile(full)
+        .then((buf) => {
+          const ext = path.extname(full).toLowerCase();
+          setCachedBuffer(full, buf, MIME_TYPES[ext] || 'text/html; charset=utf-8', 'no-cache');
+          resolvedPathCache.set(rel.replace(/\\\\/g, '/'), full);
+          if (rel.includes('svga-studio-pro')) {
+            const html = buf.toString('utf8');
+            const matches = html.match(/(?:\\.\\/)?assets\\/[^"'\\s)>]+\\.(?:js|css)/gi) || [];
+            const baseDir = path.dirname(full);
+            for (const m of matches.slice(0, 10)) {
+              const assetRel = m.replace(/^\\.\\//, '');
+              const assetFull = path.resolve(baseDir, assetRel);
+              if (!assetFull.startsWith(rootFull)) continue;
+              fs.promises
+                .readFile(assetFull)
+                .then((abuf) => {
+                  const aext = path.extname(assetFull).toLowerCase();
+                  setCachedBuffer(
+                    assetFull,
+                    abuf,
+                    MIME_TYPES[aext] || 'application/octet-stream',
+                    'public, max-age=31536000, immutable'
+                  );
+                  resolvedPathCache.set(('svga-studio-pro/' + assetRel).replace(/\\\\/g, '/'), assetFull);
+                })
+                .catch(() => {});
+            }
+          }
+        })
+        .catch(() => {});
+    }
+  });
+
   protocol.handle(APP_SCHEME, async (request) => {
     try {
       const parsed = new URL(request.url);
       let pathname = decodeURIComponent(parsed.pathname || '/');
+      const isApiRoute = pathname.startsWith('/api/');
+      const isGalleryRoute =
+        pathname === '/g' || pathname === '/gallery' || pathname === '/g/' || pathname === '/gallery/';
 
-      if (pathname === '/api/health') {
-        return new Response(
-          JSON.stringify({
-            status: 'ok',
-            runtime: 'electron-native-desktop',
-            browserFree: true,
-            appId: DESKTOP_CONFIG.appId,
-            version: DESKTOP_CONFIG.version,
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } }
-        );
-      }
+      if (isApiRoute || isGalleryRoute) {
+        if (pathname === '/api/health') {
+          return new Response(
+            JSON.stringify({
+              status: 'ok',
+              runtime: 'electron-native-desktop',
+              browserFree: true,
+              appId: DESKTOP_CONFIG.appId,
+              version: DESKTOP_CONFIG.version,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } }
+          );
+        }
 
-      if (pathname === '/api/ip') {
-        return new Response(JSON.stringify({ ip: '127.0.0.1' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json; charset=utf-8' },
-        });
-      }
-
-      if (pathname === '/api/open-file') {
-        const token = parsed.searchParams.get('token') || '';
-        const entry = openedFileTokens.get(token);
-        if (!entry || !fs.existsSync(entry.filePath)) {
-          return new Response(JSON.stringify({ error: 'File not found' }), {
-            status: 404,
+        if (pathname === '/api/ip') {
+          return new Response(JSON.stringify({ ip: '127.0.0.1' }), {
+            status: 200,
             headers: { 'Content-Type': 'application/json; charset=utf-8' },
           });
         }
-        const ext = path.extname(entry.filePath).toLowerCase();
-        const data = await fs.promises.readFile(entry.filePath);
-        return new Response(data, {
-          status: 200,
-          headers: {
-            'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-            'X-File-Name': encodeURIComponent(entry.fileName),
-            'Access-Control-Expose-Headers': 'X-File-Name',
-            'Cache-Control': 'no-store',
-          },
-        });
-      }
 
-      if (pathname === '/api/maintenance/status' || pathname === '/api/maintenance/sync') {
-        return new Response(JSON.stringify({ isMaintenanceMode: false, ok: true }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
-        });
-      }
+        if (pathname === '/api/open-file') {
+          const token = parsed.searchParams.get('token') || '';
+          const entry = openedFileTokens.get(token);
+          if (!entry || !fs.existsSync(entry.filePath)) {
+            return new Response(JSON.stringify({ error: 'File not found' }), {
+              status: 404,
+              headers: { 'Content-Type': 'application/json; charset=utf-8' },
+            });
+          }
+          const ext = path.extname(entry.filePath).toLowerCase();
+          const data = await fs.promises.readFile(entry.filePath);
+          return new Response(data, {
+            status: 200,
+            headers: {
+              'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+              'X-File-Name': encodeURIComponent(entry.fileName),
+              'Access-Control-Expose-Headers': 'X-File-Name',
+              'Cache-Control': 'no-store',
+            },
+          });
+        }
 
-      if (pathname === '/api/version' || pathname === '/api/version/verify') {
-        return new Response(
-          JSON.stringify({ ok: true, allowed: true, version: DESKTOP_CONFIG.version }),
-          { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } }
-        );
-      }
+        if (pathname === '/api/maintenance/status' || pathname === '/api/maintenance/sync') {
+          return new Response(JSON.stringify({ isMaintenanceMode: false, ok: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+          });
+        }
 
-      if (pathname === '/api/pending-file') {
-        return new Response(JSON.stringify({ hasFile: false }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
-        });
-      }
+        if (pathname === '/api/version' || pathname === '/api/version/verify') {
+          return new Response(
+            JSON.stringify({ ok: true, allowed: true, version: DESKTOP_CONFIG.version }),
+            { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } }
+          );
+        }
 
-      const desktopGalleryRes = await handleDesktopVideoLinksRoute(request, parsed, pathname, rootFull);
-      if (desktopGalleryRes) {
-        return desktopGalleryRes;
-      }
+        if (pathname === '/api/pending-file') {
+          return new Response(JSON.stringify({ hasFile: false }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+          });
+        }
 
-      const desktopVdRes = await handleDesktopVideoDownloaderRoute(request, parsed, pathname);
-      if (desktopVdRes) {
-        return desktopVdRes;
-      }
+        if (isGalleryRoute || pathname.startsWith('/api/video-links/')) {
+          const desktopGalleryRes = await handleDesktopVideoLinksRoute(request, parsed, pathname, rootFull);
+          if (desktopGalleryRes) {
+            return desktopGalleryRes;
+          }
+        }
 
-      if (pathname.startsWith('/api/')) {
-        return new Response(JSON.stringify({ ok: false, offline: true, error: 'Offline desktop mode' }), {
-          status: 404,
-          headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
-        });
+        if (pathname.startsWith('/api/video-downloader/') || pathname.startsWith('/api/munazzil/')) {
+          const desktopVdRes = await handleDesktopVideoDownloaderRoute(request, parsed, pathname);
+          if (desktopVdRes) {
+            return desktopVdRes;
+          }
+        }
+
+        if (isApiRoute) {
+          return new Response(JSON.stringify({ ok: false, offline: true, error: 'Offline desktop mode' }), {
+            status: 404,
+            headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+          });
+        }
       }
 
       if (pathname === '/' || pathname === '') pathname = '/index.html';
       const safeRel = path.normalize(pathname).replace(/^(\\.\\.[/\\\\])+/, '').replace(/^[/\\\\]+/, '');
-      let filePath = path.resolve(rootFull, safeRel);
-      if (!filePath.startsWith(rootFull)) {
-        return new Response('Forbidden', { status: 403 });
-      }
-      if (!fs.existsSync(filePath) && /^svga-genius[/\\\\]/i.test(safeRel)) {
-        const subRel = safeRel.replace(/^svga-genius[/\\\\](?:vendor[/\\\\])?/i, '');
-        const sharedCandidate = path.resolve(rootFull, subRel);
-        if (sharedCandidate.startsWith(rootFull) && fs.existsSync(sharedCandidate) && fs.statSync(sharedCandidate).isFile()) {
-          filePath = sharedCandidate;
+      const normalizedRelKey = safeRel.replace(/\\\\/g, '/');
+      let filePath = resolvedPathCache.get(normalizedRelKey) || null;
+      const rangeHeader = request.headers.get('range') || request.headers.get('Range');
+
+      if (filePath && !rangeHeader) {
+        const cached = getCachedBuffer(filePath);
+        if (cached) {
+          return new Response(cached.buf, {
+            status: 200,
+            headers: {
+              'Content-Type': cached.mime,
+              'Accept-Ranges': 'bytes',
+              'Content-Length': String(cached.buf.length),
+              'Cache-Control': cached.cacheControl,
+            },
+          });
         }
       }
-      if (!fs.existsSync(filePath) && /^svga-studio-pro[/\\\\]icon\\.svg$/i.test(safeRel)) {
-        const sharedIcon = path.resolve(rootFull, 'icon.svg');
-        if (fs.existsSync(sharedIcon) && fs.statSync(sharedIcon).isFile()) {
-          filePath = sharedIcon;
+
+      if (!filePath) {
+        filePath = path.resolve(rootFull, safeRel);
+        if (!filePath.startsWith(rootFull)) {
+          return new Response('Forbidden', { status: 403 });
         }
+        let fileStat = await statFileIfExists(filePath);
+        if (!fileStat && /^svga-genius[/\\\\]/i.test(safeRel)) {
+          const subRel = safeRel.replace(/^svga-genius[/\\\\](?:vendor[/\\\\])?/i, '');
+          const sharedCandidate = path.resolve(rootFull, subRel);
+          if (sharedCandidate.startsWith(rootFull)) {
+            const candidateStat = await statFileIfExists(sharedCandidate);
+            if (candidateStat) {
+              filePath = sharedCandidate;
+              fileStat = candidateStat;
+            }
+          }
+        }
+        if (!fileStat && /^svga-studio-pro[/\\\\]icon\\.svg$/i.test(safeRel)) {
+          const sharedIcon = path.resolve(rootFull, 'icon.svg');
+          const iconStat = await statFileIfExists(sharedIcon);
+          if (iconStat) {
+            filePath = sharedIcon;
+            fileStat = iconStat;
+          }
+        }
+        if (!fileStat && (await statDirIfExists(filePath))) {
+          const dirIndex = path.join(filePath, 'index.html');
+          const dirIndexStat = await statFileIfExists(dirIndex);
+          if (dirIndexStat) {
+            filePath = dirIndex;
+            fileStat = dirIndexStat;
+          }
+        }
+        if (!fileStat) {
+          if (
+            /(?:^|\\/)assets\\//i.test(normalizedRelKey) ||
+            /\\.(?:js|mjs|cjs|css|wasm|json|png|jpe?g|webp|gif|apng|ico|svg|mp4|webm|mov|mp3|wav|woff2?|ttf|map)$/i.test(normalizedRelKey)
+          ) {
+            return new Response('Not Found', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+          }
+          if (/^svga-studio-pro(?:\\/|$)/i.test(normalizedRelKey)) {
+            const studioProIndex = path.join(rootFull, 'svga-studio-pro', 'index.html');
+            filePath = (await statFileIfExists(studioProIndex)) ? studioProIndex : path.join(rootFull, 'index.html');
+          } else if (/^svga-genius(?:\\/|$)/i.test(normalizedRelKey)) {
+            const geniusIndex = path.join(rootFull, 'svga-genius', 'index.html');
+            filePath = (await statFileIfExists(geniusIndex)) ? geniusIndex : path.join(rootFull, 'index.html');
+          } else if (/^smart-asset-cutter(?:\\/|$)/i.test(normalizedRelKey)) {
+            const cutterIndex = path.join(rootFull, 'smart-asset-cutter', 'index.html');
+            filePath = (await statFileIfExists(cutterIndex)) ? cutterIndex : path.join(rootFull, 'index.html');
+          } else {
+            filePath = path.join(rootFull, 'index.html');
+          }
+        }
+        if (resolvedPathCache.size > 4096) resolvedPathCache.clear();
+        resolvedPathCache.set(normalizedRelKey, filePath);
       }
-      if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
-        const dirIndex = path.join(filePath, 'index.html');
-        if (fs.existsSync(dirIndex) && fs.statSync(dirIndex).isFile()) {
-          filePath = dirIndex;
-        }
-      }
-      if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-        const normalizedRel = safeRel.replace(/\\\\/g, '/');
-        if (
-          /(?:^|\\/)assets\\//i.test(normalizedRel) ||
-          /\\.(?:js|mjs|cjs|css|wasm|json|png|jpe?g|webp|gif|apng|ico|svg|mp4|webm|mov|mp3|wav|woff2?|ttf|map)$/i.test(normalizedRel)
-        ) {
-          return new Response('Not Found', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
-        }
-        if (/^svga-studio-pro(?:\\/|$)/i.test(normalizedRel)) {
-          const studioProIndex = path.join(rootFull, 'svga-studio-pro', 'index.html');
-          filePath = fs.existsSync(studioProIndex) ? studioProIndex : path.join(rootFull, 'index.html');
-        } else if (/^svga-genius(?:\\/|$)/i.test(normalizedRel)) {
-          const geniusIndex = path.join(rootFull, 'svga-genius', 'index.html');
-          filePath = fs.existsSync(geniusIndex) ? geniusIndex : path.join(rootFull, 'index.html');
-        } else if (/^smart-asset-cutter(?:\\/|$)/i.test(normalizedRel)) {
-          const cutterIndex = path.join(rootFull, 'smart-asset-cutter', 'index.html');
-          filePath = fs.existsSync(cutterIndex) ? cutterIndex : path.join(rootFull, 'index.html');
-        } else {
-          filePath = path.join(rootFull, 'index.html');
-        }
-      }
+
       const ext = path.extname(filePath).toLowerCase();
       const mime = MIME_TYPES[ext] || 'application/octet-stream';
+      const isImmutable =
+        ext !== '.html' &&
+        (/(?:^|\\/)assets\\//i.test(normalizedRelKey) ||
+          /\\.(?:js|mjs|cjs|css|wasm|woff2?|ttf|png|jpe?g|webp|svg|ico)$/i.test(ext));
+      const cacheControl =
+        ext === '.html' ? 'no-cache' : isImmutable ? 'public, max-age=31536000, immutable' : 'public, max-age=31536000';
+
+      if (!rangeHeader) {
+        const cached = getCachedBuffer(filePath);
+        if (cached) {
+          return new Response(cached.buf, {
+            status: 200,
+            headers: {
+              'Content-Type': cached.mime,
+              'Accept-Ranges': 'bytes',
+              'Content-Length': String(cached.buf.length),
+              'Cache-Control': cached.cacheControl,
+            },
+          });
+        }
+      }
+
       const stat = await fs.promises.stat(filePath);
       const totalSize = stat.size;
-      const rangeHeader = request.headers.get('range') || request.headers.get('Range');
 
       if (rangeHeader && totalSize > 0) {
         const match = /^bytes=(\\d*)-(\\d*)$/i.exec(rangeHeader.trim());
@@ -2574,7 +2731,7 @@ function registerNativeAppProtocol(distDir) {
                 'Content-Range': 'bytes ' + start + '-' + end + '/' + totalSize,
                 'Accept-Ranges': 'bytes',
                 'Content-Length': String(chunkLen),
-                'Cache-Control': 'public, max-age=31536000',
+                'Cache-Control': cacheControl,
               },
             });
           }
@@ -2582,13 +2739,14 @@ function registerNativeAppProtocol(distDir) {
       }
 
       const data = await fs.promises.readFile(filePath);
+      setCachedBuffer(filePath, data, mime, cacheControl);
       return new Response(data, {
         status: 200,
         headers: {
           'Content-Type': mime,
           'Accept-Ranges': 'bytes',
           'Content-Length': String(data.length),
-          'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000',
+          'Cache-Control': cacheControl,
         },
       });
     } catch (_) {
@@ -2750,10 +2908,21 @@ async function createMainWindow() {
   Menu.setApplicationMenu(null);
   attachStrictNoBrowserGuards(mainWindow.webContents);
 
-  mainWindow.once('ready-to-show', () => {
-    if (!mainWindow) return;
+  let windowShown = false;
+  const showWindowSafely = () => {
+    if (windowShown || !mainWindow || mainWindow.isDestroyed()) return;
+    windowShown = true;
     mainWindow.maximize();
     mainWindow.show();
+  };
+  const showFallbackTimer = setTimeout(showWindowSafely, 1400);
+  mainWindow.once('ready-to-show', () => {
+    clearTimeout(showFallbackTimer);
+    showWindowSafely();
+  });
+  mainWindow.webContents.once('did-finish-load', () => {
+    clearTimeout(showFallbackTimer);
+    showWindowSafely();
   });
 
   mainWindow.on('closed', () => {

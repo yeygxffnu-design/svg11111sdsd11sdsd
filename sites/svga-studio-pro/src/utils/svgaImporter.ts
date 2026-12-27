@@ -1,4 +1,5 @@
-import type { BasicAnimationConfig, EditorLayer } from '../types/svga';
+import { inflateSync } from 'fflate';
+import type { EditorLayer, SvgaNativeFrame } from '../types/svga';
 import {
   decodeMovieEntityProtobuf,
   decodeSvgaBinary,
@@ -7,6 +8,7 @@ import {
   type DecodedSvgaMovie,
   type DecodedSvgaSprite,
 } from './svgaDecoder';
+import { mulMat2D } from './svgaEncoder';
 import {
   createDefaultBasic,
   createDefaultDisplacement,
@@ -73,17 +75,21 @@ function loadImageElement(src: string): Promise<HTMLImageElement | null> {
 }
 
 async function decompressDeflateRaw(compressed: Uint8Array): Promise<Uint8Array> {
-  if (typeof DecompressionStream !== 'undefined') {
-    const ds = new DecompressionStream('deflate-raw');
-    const writer = ds.writable.getWriter();
-    const copy = new Uint8Array(compressed.length);
-    copy.set(compressed);
-    writer.write(copy);
-    writer.close();
-    const response = new Response(ds.readable);
-    return new Uint8Array(await response.arrayBuffer());
+  try {
+    return inflateSync(compressed);
+  } catch {
+    if (typeof DecompressionStream !== 'undefined') {
+      const ds = new DecompressionStream('deflate-raw');
+      const writer = ds.writable.getWriter();
+      const copy = new Uint8Array(compressed.length);
+      copy.set(compressed);
+      writer.write(copy);
+      writer.close();
+      const response = new Response(ds.readable);
+      return new Uint8Array(await response.arrayBuffer());
+    }
+    throw new Error('Deflate-raw decompression failed.');
   }
-  throw new Error('DecompressionStream is not available.');
 }
 
 /**
@@ -118,8 +124,9 @@ async function loadSvgaV1Zip(bytes: Uint8Array): Promise<DecodedSvgaMovie> {
   const viewBox = spec.viewBox ?? spec.movie?.viewBox ?? {};
   const width = Math.max(1, Number(viewBox.width) || 500);
   const height = Math.max(1, Number(viewBox.height) || 500);
-  const fps = Math.max(1, Number(spec.FPS ?? spec.fps ?? spec.movie?.fps) || 24);
-  const frames = Math.max(1, Number(spec.frames ?? spec.movie?.frames) || 1);
+  const fps = Math.max(1, Math.round(Number(spec.FPS ?? spec.fps ?? spec.movie?.fps) || 20));
+  const rawMaxFrames = (spec.sprites ?? []).reduce((m, s) => Math.max(m, s.frames?.length ?? 0), 0);
+  const frames = Math.max(1, Number(spec.frames ?? spec.movie?.frames) || rawMaxFrames || 1);
 
   const images = new Map<string, Uint8Array>();
   const zipEntries = Object.keys(zip.files);
@@ -304,71 +311,42 @@ function decomposeFrameAffine(
   return { rawW, rawH, scaleX, scaleY, rotDeg, flipX, flipY, scx, scy };
 }
 
-function normalizeAngleDelta(deg: number): number {
-  let d = deg;
-  while (d > 180) d -= 360;
-  while (d < -180) d += 360;
-  return d;
-}
-
-function detectSpriteBasicMotion(
+function buildNormalizedSvgaSourceFrames(
   sp: DecodedSvgaSprite,
   img: HTMLImageElement,
-  mw: number,
-  mh: number
-): BasicAnimationConfig {
-  const basic = createDefaultBasic();
-  const visible = sp.frames.filter((fr) => fr.alpha > 0.05);
-  if (visible.length < 4) return basic;
+  totalFrames: number,
+  fitRatio: number,
+  offsetX: number,
+  offsetY: number
+): SvgaNativeFrame[] {
+  const natW = img.naturalWidth > 0 ? img.naturalWidth : 0;
+  const natH = img.naturalHeight > 0 ? img.naturalHeight : 0;
+  const fitMat = { a: fitRatio, b: 0, c: 0, d: fitRatio, tx: offsetX, ty: offsetY };
+  const needsFit = fitRatio !== 1 || offsetX !== 0 || offsetY !== 0;
 
-  const samples = visible.map((fr) => decomposeFrameAffine(fr, img, mw, mh));
-  const avgScale = samples.reduce((s, x) => s + (x.scaleX + x.scaleY) * 0.5, 0) / samples.length;
-  const minScale = Math.min(...samples.map((x) => (x.scaleX + x.scaleY) * 0.5));
-  const maxScale = Math.max(...samples.map((x) => (x.scaleX + x.scaleY) * 0.5));
-  const scaleRelAmp = avgScale > 0.01 ? (maxScale - minScale) * 0.5 / avgScale : 0;
-
-  // Unwrap angles across visible frames to detect continuous rotation vs sway oscillation
-  let totalRotSweep = 0;
-  let minRot = 0;
-  let maxRot = 0;
-  let curRot = 0;
-  for (let i = 1; i < samples.length; i++) {
-    curRot += normalizeAngleDelta(samples[i].rotDeg - samples[i - 1].rotDeg);
-    totalRotSweep += Math.abs(normalizeAngleDelta(samples[i].rotDeg - samples[i - 1].rotDeg));
-    if (curRot < minRot) minRot = curRot;
-    if (curRot > maxRot) maxRot = curRot;
-  }
-  const rotRange = maxRot - minRot;
-  if (Math.abs(curRot) >= 160 && totalRotSweep >= 180) {
-    basic.rotateEnabled = true;
-    basic.rotateSpeed = 1;
-    basic.rotateDirection = curRot >= 0 ? 1 : -1;
-  } else if (rotRange >= 6 && rotRange <= 120) {
-    basic.swayEnabled = true;
-    basic.swaySpeed = 1;
-    basic.swayAmplitude = Math.round(Math.max(2, Math.min(30, rotRange * 0.5)));
-  }
-
-  if (scaleRelAmp >= 0.045 && scaleRelAmp <= 0.45) {
-    basic.scaleEnabled = true;
-    basic.scaleSpeed = 1;
-    basic.scaleAmplitude = Number(Math.max(0.04, Math.min(0.32, scaleRelAmp)).toFixed(2));
-  }
-
-  const cxs = samples.map((x) => x.scx);
-  const cys = samples.map((x) => x.scy);
-  const dx = Math.max(...cxs) - Math.min(...cxs);
-  const dy = Math.max(...cys) - Math.min(...cys);
-  const dist = Math.hypot(dx, dy);
-  // Only enable subtle float if it oscillates within a reasonable zone (not flying off-stage)
-  if (dist >= 8 && dist <= Math.max(mw, mh) * 0.35) {
-    basic.floatEnabled = true;
-    basic.floatSpeed = 1;
-    basic.floatAmplitude = Math.round(Math.max(3, Math.min(40, dist * 0.5)));
-    basic.floatDirection = Math.round((Math.atan2(dy, dx) * 180) / Math.PI);
-  }
-
-  return basic;
+  return Array.from({ length: totalFrames }, (_, idx) => {
+    const f = sp.frames[idx];
+    if (!f || f.alpha <= 0.0005) {
+      return { alpha: 0, x: 0, y: 0, width: 0, height: 0, a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+    }
+    const lw = f.layout.width > 0 ? f.layout.width : natW;
+    const lh = f.layout.height > 0 ? f.layout.height : natH;
+    const mat = needsFit ? mulMat2D(fitMat, f.transform) : f.transform;
+    return {
+      alpha: Math.max(0, Math.min(1, f.alpha)),
+      x: f.layout.x,
+      y: f.layout.y,
+      width: lw,
+      height: lh,
+      a: mat.a,
+      b: mat.b,
+      c: mat.c,
+      d: mat.d,
+      tx: mat.tx,
+      ty: mat.ty,
+      ...(f.clipPath ? { clipPath: f.clipPath } : {}),
+    };
+  });
 }
 
 function getSpriteVisibleIndices(sp: DecodedSvgaSprite): number[] {
@@ -490,9 +468,10 @@ export async function importSvgaFileAsLayers(
   const { elements, dataUrls } = await decodeEmbeddedImages(movie);
   const mw = Math.max(1, Math.round(movie.width));
   const mh = Math.max(1, Math.round(movie.height));
-  const fps = Math.max(1, Math.min(60, movie.fps || 24));
-  const totalFrames = Math.max(1, movie.frames || 1);
-  const durationSec = Math.max(0.5, Math.min(15, Number((totalFrames / fps).toFixed(2))));
+  const spriteMaxFrames = movie.sprites.reduce((m, s) => Math.max(m, s.frames.length), 0);
+  const fps = Math.max(1, Math.min(120, Math.round(Number(movie.fps) || 20)));
+  const totalFrames = Math.max(1, movie.frames || spriteMaxFrames || 1);
+  const durationSec = Math.max(0.1, Number((totalFrames / fps).toFixed(4)));
   const baseName = file.name.replace(/\.svga$/i, '').trim() || 'SVGA';
   const hasMotion = detectMovieHasMotion(movie);
 
@@ -582,8 +561,8 @@ export async function importSvgaFileAsLayers(
     );
     const maxOrderIdx = Math.max(...sorted.map((x) => x.vs.spriteIndex));
 
-    // Render composite canvas frames for this sequence burst at tight bounds
-    const maxFrames = Math.min(sorted.length, options.maxFrames ?? 40);
+    // Preserve true burst frames accurately without truncating short/medium sequences
+    const maxFrames = Math.min(sorted.length, options.maxFrames ?? 120);
     const sampled = sorted.filter((_, idx) => {
       if (sorted.length <= maxFrames) return true;
       return idx % Math.ceil(sorted.length / maxFrames) === 0;
@@ -722,9 +701,16 @@ export async function importSvgaFileAsLayers(
     nameCounts.set(rawName, seen);
     const finalName = seen > 1 ? `${rawName} ${seen}` : rawName;
 
-    const basic = hasMotion
-      ? detectSpriteBasicMotion(vs.sprite, vs.img, mw, mh)
-      : createDefaultBasic();
+    const exactRotation = Number(dec.rotDeg.toFixed(3));
+    const exactOpacity = Number(Math.max(0.01, Math.min(1, bestFrame.alpha || 1)).toFixed(4));
+    const sourceFrames = buildNormalizedSvgaSourceFrames(
+      vs.sprite,
+      vs.img,
+      totalFrames,
+      fitRatio,
+      offsetX,
+      offsetY
+    );
 
     layerSlots.push({
       orderIdx: vs.spriteIndex,
@@ -735,18 +721,34 @@ export async function importSvgaFileAsLayers(
         type: 'image',
         visible: true,
         imageSrc: vs.url,
+        svgaSourceFrames: sourceFrames,
+        svgaNativeFps: fps,
+        svgaNativeFrameCount: totalFrames,
+        svgaNativeTexWidth: vs.img.naturalWidth > 0 ? vs.img.naturalWidth : dec.rawW,
+        svgaNativeTexHeight: vs.img.naturalHeight > 0 ? vs.img.naturalHeight : dec.rawH,
+        svgaNativeImageKey: vs.sprite.imageKey || finalName,
+        svgaBasePose: {
+          x,
+          y,
+          width: w,
+          height: h,
+          rotation: exactRotation,
+          flipX: dec.flipX,
+          flipY: dec.flipY,
+          opacity: exactOpacity,
+        },
         x,
         y,
         width: w,
         height: h,
         scale: 1,
-        rotation: Math.round(dec.rotDeg),
+        rotation: exactRotation,
         flipX: dec.flipX,
         flipY: dec.flipY,
-        opacity: Number(Math.max(0.05, Math.min(1, bestFrame.alpha || 1)).toFixed(2)),
+        opacity: exactOpacity,
         anchorX: 50,
         anchorY: 50,
-        basic,
+        basic: createDefaultBasic(),
         sweep: createDefaultSweep(),
         glow: createDefaultGlow(),
         displacement: createDefaultDisplacement(),

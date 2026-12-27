@@ -51,6 +51,8 @@ interface StageViewportProps {
   canvasWidth: number;
   canvasHeight: number;
   durationSec: number;
+  sourceFps?: number | null;
+  sourceFrameCount?: number | null;
   layers: EditorLayer[];
   selectedLayerId: string | null;
   isPlaying: boolean;
@@ -154,6 +156,8 @@ export const StageViewport: React.FC<StageViewportProps> = ({
   canvasWidth,
   canvasHeight,
   durationSec,
+  sourceFps,
+  sourceFrameCount,
   layers,
   selectedLayerId,
   isPlaying,
@@ -475,7 +479,7 @@ export const StageViewport: React.FC<StageViewportProps> = ({
       const activeDrag = dragRef.current;
       if (lastTsRef.current !== null && s.isPlaying) {
         const dt = Math.min(0.1, (ts - lastTsRef.current) / 1000);
-        timeRef.current = (timeRef.current + dt) % Math.max(0.5, s.durationSec);
+        timeRef.current = (timeRef.current + dt) % Math.max(0.1, s.durationSec);
       }
       lastTsRef.current = ts;
 
@@ -2000,14 +2004,14 @@ export const StageViewport: React.FC<StageViewportProps> = ({
           {/* Professional Project Duration Control (Seconds) */}
           <div
             className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#161923] border border-[#282d3f] shrink-0"
-            title={`${t.durationLabel} (0.5s – 15s)`}
+            title={`${t.durationLabel} (0.1s – 15s)`}
           >
             <Clock className="w-3 h-3 text-indigo-400 shrink-0" aria-hidden="true" />
             <span className="text-[11px] text-slate-400 whitespace-nowrap">{t.durationLabel}:</span>
             <button
               type="button"
               aria-label="Decrease duration"
-              onClick={() => onDurationChange(Math.max(0.5, Number((durationSec - 0.5).toFixed(1))))}
+              onClick={() => onDurationChange(Math.max(0.1, Number((durationSec - 0.5).toFixed(2))))}
               className="w-4.5 h-4.5 rounded bg-[#222636] hover:bg-[#2f354a] text-slate-200 text-[11px] font-mono flex items-center justify-center cursor-pointer"
             >
               -
@@ -2016,27 +2020,32 @@ export const StageViewport: React.FC<StageViewportProps> = ({
               type="number"
               aria-label="Project duration in seconds"
               data-testid="project-duration-input"
-              min={0.5}
+              min={0.1}
               max={15}
-              step={0.5}
+              step={0.1}
               value={durationSec}
               onChange={(e) => {
                 const parsed = parseFloat(e.target.value);
                 if (!Number.isNaN(parsed)) {
-                  onDurationChange(Math.max(0.5, Math.min(15, Number(parsed.toFixed(1)))));
+                  onDurationChange(Math.max(0.1, Math.min(15, Number(parsed.toFixed(2)))));
                 }
               }}
-              className="w-10 bg-transparent text-center font-mono tabular-nums text-[11.5px] font-semibold text-indigo-200 focus:outline-none"
+              className="w-12 bg-transparent text-center font-mono tabular-nums text-[11.5px] font-semibold text-indigo-200 focus:outline-none"
             />
             <span className="text-[11px] font-mono text-slate-400">s</span>
             <button
               type="button"
               aria-label="Increase duration"
-              onClick={() => onDurationChange(Math.min(15, Number((durationSec + 0.5).toFixed(1))))}
+              onClick={() => onDurationChange(Math.min(15, Number((durationSec + 0.5).toFixed(2))))}
               className="w-4.5 h-4.5 rounded bg-[#222636] hover:bg-[#2f354a] text-slate-200 text-[11px] font-mono flex items-center justify-center cursor-pointer"
             >
               +
             </button>
+            {sourceFps ? (
+              <span className="ml-1 pl-1.5 border-l border-[#282d3f] text-[10.5px] font-mono tabular-nums text-emerald-300/90 whitespace-nowrap">
+                {sourceFps} FPS · {sourceFrameCount ?? Math.max(1, Math.round(sourceFps * durationSec))}F
+              </span>
+            ) : null}
           </div>
         </div>
 

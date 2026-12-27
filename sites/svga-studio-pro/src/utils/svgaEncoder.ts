@@ -1,8 +1,15 @@
+import { zlibSync } from 'fflate';
+
 /**
- * Pure TypeScript SVGA 2.0 binary encoder (Protobuf wire format + Zlib Deflate).
- * Produces valid, spec-compliant `.svga` files matching `svga.proto` (MovieEntity v2.0)
+ * Pure TypeScript SVGA 2.0 binary encoder (Protobuf wire format + RFC-1950 Zlib Deflate Level 9).
+ * Produces ultra-compact, spec-compliant `.svga` files matching `svga.proto` (MovieEntity v2.0)
  * with pixel-accurate coordinates across SVGAPlayer-iOS, SVGAPlayer-Android, and SVGAPlayer-Web.
  */
+
+function round3(value: number): number {
+  const r = Math.round(value * 1000) / 1000;
+  return Math.abs(r) < 0.0005 ? 0 : r;
+}
 
 export interface SvgaSpriteInput {
   imageKey: string;
@@ -131,24 +138,26 @@ function encodeLayout(x: number, y: number, width: number, height: number): Uint
 
 function encodeTransform(a: number, b: number, c: number, d: number, tx: number, ty: number): Uint8Array {
   const w = new ProtobufWriter();
-  // Always write a and d so mobile SVGA players never default 0 -> 1 on 90° rotations
-  w.writeFloatAlways(1, a);
-  w.writeFloat(2, b);
-  w.writeFloat(3, c);
-  w.writeFloatAlways(4, d);
-  w.writeFloat(5, tx);
-  w.writeFloat(6, ty);
+  // Round to 0.001 precision (zero visual difference, dramatically better zlib compression across frames).
+  // Always write a and d so mobile SVGA players never default 0 -> 1 on 90° rotations.
+  w.writeFloatAlways(1, round3(a));
+  w.writeFloat(2, round3(b));
+  w.writeFloat(3, round3(c));
+  w.writeFloatAlways(4, round3(d));
+  w.writeFloat(5, round3(tx));
+  w.writeFloat(6, round3(ty));
   return w.toUint8Array();
 }
 
 function encodeFrame(f: SvgaSpriteInput['frames'][number]): Uint8Array {
   const w = new ProtobufWriter();
-  if (f.alpha <= 0.0001) {
+  const alpha = round3(Math.max(0, Math.min(1, f.alpha)));
+  if (alpha <= 0.0005) {
     // In SVGA 2.0 proto3, an empty FrameEntity represents alpha=0 (hidden) compactly
     return w.toUint8Array();
   }
-  w.writeFloatAlways(1, f.alpha);
-  w.writeBytes(2, encodeLayout(f.x, f.y, f.width, f.height));
+  w.writeFloatAlways(1, alpha);
+  w.writeBytes(2, encodeLayout(round3(f.x), round3(f.y), round3(f.width), round3(f.height)));
   w.writeBytes(3, encodeTransform(f.a, f.b, f.c, f.d, f.tx, f.ty));
   if (f.clipPath) {
     // SVGA 2.0 native FrameEntity.clipPath (field 4, SVG path in stage coordinates)
@@ -392,14 +401,26 @@ export function encodeMovieEntityProtobuf(input: SvgaMovieInput): Uint8Array {
   const w = new ProtobufWriter();
   w.writeString(1, input.version ?? '2.0');
   w.writeBytes(2, encodeMovieParams(input.width, input.height, input.fps, input.frames));
+  // Strip any orphan image entries not referenced by at least one visible frame.
+  const activeKeys = new Set<string>();
+  for (const sprite of input.sprites) {
+    if (sprite.frames.some((f) => f.alpha > 0.0005)) {
+      activeKeys.add(sprite.imageKey);
+    }
+  }
   const writtenKeys = new Set<string>();
   for (const sprite of input.sprites) {
-    if (sprite.pngBytes.length > 0 && !writtenKeys.has(sprite.imageKey)) {
+    if (
+      sprite.pngBytes.length > 0 &&
+      activeKeys.has(sprite.imageKey) &&
+      !writtenKeys.has(sprite.imageKey)
+    ) {
       writtenKeys.add(sprite.imageKey);
       w.writeBytes(3, encodeMapEntry(sprite.imageKey, sprite.pngBytes));
     }
   }
   for (const sprite of input.sprites) {
+    if (!activeKeys.has(sprite.imageKey)) continue;
     w.writeBytes(4, encodeSprite(sprite));
   }
   return w.toUint8Array();
@@ -456,25 +477,30 @@ function zlibStoreFallback(raw: Uint8Array): Uint8Array {
 }
 
 /**
- * Compresses raw protobuf bytes into standard zlib-deflated SVGA 2.0 binary payload.
+ * Compresses raw protobuf bytes into standard RFC-1950 zlib-deflated SVGA 2.0 binary payload
+ * using maximum compression (level 9) via fflate for the smallest possible `.svga` file size.
  */
 export async function compressZlib(raw: Uint8Array): Promise<Uint8Array> {
-  if (typeof CompressionStream !== 'undefined') {
-    try {
-      const cs = new CompressionStream('deflate');
-      const writer = cs.writable.getWriter();
-      const copy = new Uint8Array(raw.length);
-      copy.set(raw);
-      writer.write(copy);
-      writer.close();
-      const response = new Response(cs.readable);
-      const buffer = await response.arrayBuffer();
-      return new Uint8Array(buffer);
-    } catch {
-      return zlibStoreFallback(raw);
+  try {
+    return zlibSync(raw, { level: 9, mem: 8 });
+  } catch {
+    if (typeof CompressionStream !== 'undefined') {
+      try {
+        const cs = new CompressionStream('deflate');
+        const writer = cs.writable.getWriter();
+        const copy = new Uint8Array(raw.length);
+        copy.set(raw);
+        writer.write(copy);
+        writer.close();
+        const response = new Response(cs.readable);
+        const buffer = await response.arrayBuffer();
+        return new Uint8Array(buffer);
+      } catch {
+        return zlibStoreFallback(raw);
+      }
     }
+    return zlibStoreFallback(raw);
   }
-  return zlibStoreFallback(raw);
 }
 
 /**
