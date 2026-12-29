@@ -51,6 +51,8 @@ import {
   computeVapSmartCompressionPlan,
   selectVapLosslessH264CodecCandidates,
   cleanVapCanvasAlphaAndDeadRgbInPlace,
+  VAP_CANONICAL_COLOR_SPACE,
+  ensureVapChunkColorSpaceMeta,
   buildDeterministicVideoChunkTiming,
   normalizeMonotonicAudioChunkTimings,
   type GiftStudioExportItemLike,
@@ -969,6 +971,39 @@ test('cleanVapCanvasAlphaAndDeadRgbInPlace honors custom alphaSnapThreshold for 
     120, 90, 60, 128,
     210, 180, 90, 255,
   ]);
+});
+
+test('VAP/YYEVA color-lock injects BT.709 limited-range colorSpace with fallback and chunk colr meta', () => {
+  const plan = computeVapSmartCompressionPlan({
+    mode: 'balanced',
+    videoWidth: 1088,
+    videoHeight: 1280,
+    fps: 30,
+    qualityPercent: 100,
+  });
+  assert.deepEqual(plan.colorSpace, VAP_CANONICAL_COLOR_SPACE);
+  assert.equal(plan.gopSeconds, 4.5);
+  assert.equal(plan.alphaSnapThreshold, 3);
+
+  const cfgs = buildMp4VideoEncoderConfigs(1088, 1280, 30, plan.targetBitrate, true, {
+    minBitrate: plan.minBitrate,
+    preferVariableBitrate: plan.preferVariableBitrate,
+    preferCabacMain: plan.preferCabacMain,
+    preserveColorSpace: true,
+  });
+  assert.deepEqual(cfgs[0].colorSpace, {
+    primaries: 'bt709',
+    transfer: 'bt709',
+    matrix: 'bt709',
+    fullRange: false,
+  });
+  assert.ok(cfgs.some((c) => c.colorSpace === undefined));
+
+  const enriched = ensureVapChunkColorSpaceMeta({ decoderConfig: { codec: 'avc1.4D402A' } });
+  assert.deepEqual(enriched.decoderConfig.colorSpace, VAP_CANONICAL_COLOR_SPACE);
+
+  const custom = { decoderConfig: { codec: 'avc1.4D402A', colorSpace: { primaries: 'smpte170m', transfer: 'smpte170m', matrix: 'smpte170m', fullRange: false } } };
+  assert.equal(ensureVapChunkColorSpaceMeta(custom), custom);
 });
 
 

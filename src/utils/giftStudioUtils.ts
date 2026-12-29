@@ -831,6 +831,13 @@ export interface VapSmartCompressionInput {
   durationSec?: number;
 }
 
+export const VAP_CANONICAL_COLOR_SPACE = {
+  primaries: 'bt709',
+  transfer: 'bt709',
+  matrix: 'bt709',
+  fullRange: false,
+} as const;
+
 export interface VapSmartCompressionPlan {
   mode: VapSmartCompressMode;
   targetBitrate: number;
@@ -840,6 +847,7 @@ export interface VapSmartCompressionPlan {
   alphaSnapThreshold: number;
   preferCabacMain: boolean;
   preferVariableBitrate: boolean;
+  colorSpace: typeof VAP_CANONICAL_COLOR_SPACE;
 }
 
 /**
@@ -875,18 +883,21 @@ export function computeVapSmartCompressionPlan(
       alphaSnapThreshold: 2,
       preferCabacMain: false,
       preferVariableBitrate: true,
+      colorSpace: VAP_CANONICAL_COLOR_SPACE,
     };
   }
 
   const pixelsPerSec = safeW * safeH * safeFps;
   const maskBoost = hasMasks ? 1.06 : 1.0;
 
+  // Color-locked profiles: protect rich gold/amber saturation & delicate glow edges while
+  // slashing file size via Main CABAC, longer GOP (fewer redundant I-frames), and dead-alpha zeroing.
   const profile =
     mode === 'hq'
-      ? { bpp: 0.125, floorBpp: 0.056, sourceCapRatio: 0.85, gopSeconds: 3.0, audioBitrate: 96_000, alphaSnapThreshold: 3 }
+      ? { bpp: 0.135, floorBpp: 0.062, sourceCapRatio: 0.85, gopSeconds: 3.5, audioBitrate: 96_000, alphaSnapThreshold: 2 }
       : mode === 'deep'
-        ? { bpp: 0.064, floorBpp: 0.030, sourceCapRatio: 0.54, gopSeconds: 4.0, audioBitrate: 64_000, alphaSnapThreshold: 5 }
-        : { bpp: 0.092, floorBpp: 0.042, sourceCapRatio: 0.70, gopSeconds: 3.5, audioBitrate: 80_000, alphaSnapThreshold: 4 };
+        ? { bpp: 0.070, floorBpp: 0.036, sourceCapRatio: 0.52, gopSeconds: 5.5, audioBitrate: 64_000, alphaSnapThreshold: 4 }
+        : { bpp: 0.098, floorBpp: 0.048, sourceCapRatio: 0.68, gopSeconds: 4.5, audioBitrate: 80_000, alphaSnapThreshold: 3 };
 
   const qualityScale = Math.pow(qNorm, 0.85);
   const safeMinFloor = Math.max(100_000, Math.round(pixelsPerSec * profile.floorBpp * Math.max(0.55, qualityScale)));
@@ -914,6 +925,27 @@ export function computeVapSmartCompressionPlan(
     alphaSnapThreshold: profile.alphaSnapThreshold,
     preferCabacMain: true,
     preferVariableBitrate: true,
+    colorSpace: VAP_CANONICAL_COLOR_SPACE,
+  };
+}
+
+/**
+ * Ensures encoded video chunk metadata carries explicit BT.709 limited-range colorSpace
+ * so Mp4Muxer writes the `colr` (`nclx` 1-1-1) atom and players never shift gold/amber tones.
+ */
+export function ensureVapChunkColorSpaceMeta(meta: any): any {
+  if (!meta || typeof meta !== 'object') return meta;
+  if (!meta.decoderConfig || typeof meta.decoderConfig !== 'object') return meta;
+  const existingCs = meta.decoderConfig.colorSpace;
+  if (existingCs && existingCs.primaries && existingCs.transfer && existingCs.matrix) {
+    return meta;
+  }
+  return {
+    ...meta,
+    decoderConfig: {
+      ...meta.decoderConfig,
+      colorSpace: { ...VAP_CANONICAL_COLOR_SPACE },
+    },
   };
 }
 
@@ -947,6 +979,7 @@ export interface Mp4VideoEncoderConfigOptions {
   minBitrate?: number;
   preferVariableBitrate?: boolean;
   preferCabacMain?: boolean;
+  preserveColorSpace?: boolean;
 }
 
 /**
@@ -955,6 +988,7 @@ export interface Mp4VideoEncoderConfigOptions {
  * — or Main CABAC (`4D40`) first when `options.preferCabacMain` is true —
  * with `latencyMode: 'realtime'` first so hardware encoders do not emit B-frame reordering
  * rejected by mobile VAP/YYEVA decoders.
+ * Also tries explicit BT.709 limited-range colorSpace first to prevent washed-out gold/amber shifts.
  */
 export function buildMp4VideoEncoderConfigs(
   width: number,
@@ -981,22 +1015,29 @@ export function buildMp4VideoEncoderConfigs(
   const bitrateModes: Array<'variable' | undefined> = options?.preferVariableBitrate
     ? ['variable', undefined]
     : [undefined];
+  const colorSpaceModes: Array<typeof VAP_CANONICAL_COLOR_SPACE | undefined> =
+    options?.preserveColorSpace === false
+      ? [undefined]
+      : [VAP_CANONICAL_COLOR_SPACE, undefined];
 
   const configs: Array<Record<string, any>> = [];
-  for (const latencyMode of ['realtime', undefined] as const) {
-    for (const bitrateMode of bitrateModes) {
-      for (const codec of codecs) {
-        const cfg: Record<string, any> = {
-          codec,
-          width: safeW,
-          height: safeH,
-          bitrate: safeBitrate,
-          framerate: safeFps,
-          avc: { format: 'avc' },
-        };
-        if (latencyMode) cfg.latencyMode = latencyMode;
-        if (bitrateMode) cfg.bitrateMode = bitrateMode;
-        configs.push(cfg);
+  for (const colorSpace of colorSpaceModes) {
+    for (const latencyMode of ['realtime', undefined] as const) {
+      for (const bitrateMode of bitrateModes) {
+        for (const codec of codecs) {
+          const cfg: Record<string, any> = {
+            codec,
+            width: safeW,
+            height: safeH,
+            bitrate: safeBitrate,
+            framerate: safeFps,
+            avc: { format: 'avc' },
+          };
+          if (colorSpace) cfg.colorSpace = { ...colorSpace };
+          if (latencyMode) cfg.latencyMode = latencyMode;
+          if (bitrateMode) cfg.bitrateMode = bitrateMode;
+          configs.push(cfg);
+        }
       }
     }
   }

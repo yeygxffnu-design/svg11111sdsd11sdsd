@@ -1087,8 +1087,8 @@ export function ConverterStudioView(props: ConverterStudioViewProps) {
                           }}
                         >
                           {isAr
-                            ? 'يقلل حجم الملف بنفس المقاسات الأصلية وجودة الصورة عبر H.264 Main CABAC.'
-                            : 'Shrinks size at exact original resolution & visual quality via H.264 Main CABAC.'}
+                            ? 'يقلل حجم الملف بقوة مع الحفاظ على المقاسات الأصلية ودرجة الألوان الأصلية (BT.709) عبر H.264 Main CABAC.'
+                            : 'Strongly shrinks file size while preserving exact resolution & original colors (BT.709) via H.264 Main CABAC.'}
                         </div>
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '5px' }}>
                           {modeOptions.map((opt) => {

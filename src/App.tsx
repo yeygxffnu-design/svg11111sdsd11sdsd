@@ -1407,6 +1407,10 @@ export default function App() {
     if (convertNavEl) {
       convertNavEl.classList.toggle('on', primaryActive);
     }
+    const convertNavGroupEl = document.getElementById('convertNavGroup');
+    if (convertNavGroupEl && convertNavGroupEl.classList.contains('nav-split-group')) {
+      convertNavGroupEl.classList.toggle('is-active', primaryActive);
+    }
     Object.entries(convertIframeRefs.current).forEach(([tabId, frame]) => {
       if (!frame?.contentWindow) return;
       const isVis = activeView === 'convert' && activeConvertTabId === tabId;

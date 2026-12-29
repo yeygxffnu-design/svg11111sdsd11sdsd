@@ -2,6 +2,8 @@ import React from 'react';
 import {
   Bell,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Clapperboard,
   CopyPlus,
   Crown,
@@ -512,22 +514,44 @@ export function AppNavbar(props: AppNavbarProps) {
             key={item.key}
             id="convertNavGroup"
             className={`nav-split-group${item.isActive ? ' is-active' : ''}${isPinned ? ' is-pinned-item' : ''}`}
+            style={{
+              flex: '0 0 auto',
+              flexShrink: 0,
+              minWidth: 'max-content',
+              whiteSpace: 'nowrap',
+              colorScheme: 'dark',
+              forcedColorAdjust: 'none',
+            }}
           >
             <a
               id={item.id}
               data-v={item.dataV}
-              className={item.isActive ? 'on' : ''}
+              className={`nav-split-main${item.isActive ? ' on' : ''}`}
               onClick={item.onClick}
               title={item.title}
+              draggable={false}
               style={{
+                flexShrink: 0,
+                whiteSpace: 'nowrap',
                 height: '100%',
                 padding: '0 6px',
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '4px',
-                fontSize: '10.5px',
+                gap: '3.5px',
+                fontSize: '10px',
+                lineHeight: 1,
                 fontWeight: item.isActive ? 700 : 600,
-                color: item.isActive ? '#f5f3ff' : '#cbd5e1',
+                color: item.isActive ? '#ffffff' : '#cbd5e1',
+                background: 'transparent',
+                backgroundColor: 'transparent',
+                border: 'none',
+                textDecoration: 'none',
+                WebkitAppearance: 'none',
+                appearance: 'none',
+                WebkitTapHighlightColor: 'transparent',
+                userSelect: 'none',
+                forcedColorAdjust: 'none',
+                colorScheme: 'dark',
               }}
             >
               {isPinned && <span className="nav-pin-dot" aria-hidden="true" />}
@@ -537,13 +561,14 @@ export function AppNavbar(props: AppNavbarProps) {
               {renderAdminHiddenBadge(item.dataV)}
             </a>
             <span
+              className="nav-split-sep"
               aria-hidden="true"
               style={{
                 width: '1px',
                 height: '14px',
                 background: item.isActive
-                  ? 'rgba(196, 181, 253, 0.28)'
-                  : 'rgba(255, 255, 255, 0.09)',
+                  ? 'rgba(196, 181, 253, 0.36)'
+                  : 'rgba(255, 255, 255, 0.12)',
                 flexShrink: 0,
               }}
             />
@@ -551,6 +576,7 @@ export function AppNavbar(props: AppNavbarProps) {
               ref={dupBtnRef}
               type="button"
               id="duplicateConvertPageBtn"
+              className="nav-split-action"
               onClick={handleDuplicateBtnClick}
               disabled={isCloningConvertTab}
               title={
@@ -560,15 +586,23 @@ export function AppNavbar(props: AppNavbarProps) {
               }
               aria-label={isAr ? 'نسخ صفحة معالجة وتحويل الهدايا' : 'Duplicate converter page'}
               style={{
+                flexShrink: 0,
+                whiteSpace: 'nowrap',
                 padding: '0 5px',
                 height: '100%',
                 border: 'none',
-                background: dupPopoverPos ? 'rgba(124, 92, 255, 0.3)' : 'transparent',
-                color: item.isActive ? '#d8b4fe' : '#94a3b8',
+                background: dupPopoverPos ? 'rgba(124, 92, 255, 0.34)' : 'transparent',
+                backgroundColor: dupPopoverPos ? 'rgba(124, 92, 255, 0.34)' : 'transparent',
+                color: item.isActive ? '#e9d5ff' : '#94a3b8',
                 cursor: isCloningConvertTab ? 'wait' : 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
+                WebkitAppearance: 'none',
+                appearance: 'none',
+                WebkitTapHighlightColor: 'transparent',
+                forcedColorAdjust: 'none',
+                colorScheme: 'dark',
               }}
             >
               {isCloningConvertTab ? (
@@ -739,6 +773,17 @@ export function AppNavbar(props: AppNavbarProps) {
 
         {/* ALL tools in one single sleek horizontal bar — pinned tools always appear FIRST */}
         <div className="links-shell">
+          {linksScroll.canScrollLeft && (
+            <button
+              type="button"
+              className="nav-scroll-btn left"
+              onClick={() => linksScroll.scrollByStep('left')}
+              aria-label={isAr ? 'تمرير الشريط لليسار' : 'Scroll toolbar left'}
+              title={isAr ? 'عرض المزيد لليسار' : 'Scroll left'}
+            >
+              <ChevronLeft size={13} />
+            </button>
+          )}
           <div
             ref={linksScroll.containerRef}
             className={`links${linksScroll.isOverflowing ? ' is-overflowing' : ''}${pinMode ? ' is-pin-mode' : ''}`}
@@ -752,6 +797,17 @@ export function AppNavbar(props: AppNavbarProps) {
             )}
             {unpinnedItems.map((item) => renderTopTab(item, false))}
           </div>
+          {linksScroll.canScrollRight && (
+            <button
+              type="button"
+              className="nav-scroll-btn right"
+              onClick={() => linksScroll.scrollByStep('right')}
+              aria-label={isAr ? 'تمرير الشريط لليمين' : 'Scroll toolbar right'}
+              title={isAr ? 'عرض المزيد لليمين' : 'Scroll right'}
+            >
+              <ChevronRight size={13} />
+            </button>
+          )}
         </div>
 
         <span className="nav-brand-sep" aria-hidden="true" />

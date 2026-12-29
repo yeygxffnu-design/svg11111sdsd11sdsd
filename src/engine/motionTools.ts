@@ -105,6 +105,7 @@ import {
   computeVapYyevaVideoBitrate,
   computeVapSmartCompressionPlan,
   cleanVapCanvasAlphaAndDeadRgbInPlace,
+  ensureVapChunkColorSpaceMeta,
   type VapSmartCompressMode,
   buildDeterministicVideoChunkTiming,
   normalizeMonotonicAudioChunkTimings,
@@ -14981,8 +14982,9 @@ export function initMotionToolsFixed() {
               minBitrate: vapSmartPlan ? vapSmartPlan.minBitrate : 100_000,
               preferVariableBitrate: vapSmartPlan ? vapSmartPlan.preferVariableBitrate : true,
               preferCabacMain: vapSmartPlan ? vapSmartPlan.preferCabacMain : false,
+              preserveColorSpace: true,
             }
-          : undefined
+          : { preserveColorSpace: true }
       );
       for (const c of encoderConfigs) {
         try {
@@ -15073,7 +15075,15 @@ export function initMotionToolsFixed() {
         });
         ve.configure(config);
         const cvs = [mk(o.VW, o.VH), mk(o.VW, o.VH)],
-          ctxs = cvs.map((cv) => cv.getContext('2d', { alpha: false, willReadFrequently: Boolean(o.vapCompat) }));
+          ctxs = cvs.map(
+            (cv) =>
+              cv.getContext('2d', {
+                alpha: false,
+                colorSpace: 'srgb',
+                willReadFrequently: Boolean(o.vapCompat),
+              } as CanvasRenderingContext2DSettings) ||
+              cv.getContext('2d', { alpha: false, willReadFrequently: Boolean(o.vapCompat) })
+          );
         const keyInterval =
           Number(o.keyInterval) > 0
             ? Math.max(1, Math.round(o.keyInterval))
@@ -15202,7 +15212,7 @@ export function initMotionToolsFixed() {
               item.video.type,
               item.video.timestampUs,
               item.video.durationUs,
-              item.video.meta
+              ensureVapChunkColorSpaceMeta(item.video.meta)
             );
           } else if (item.kind === 'audio' && item.audio) {
             mux.addAudioChunkRaw(
@@ -15505,7 +15515,7 @@ export function initMotionToolsFixed() {
             if (direct) {
               x.drawImage(m, ...M.c, 0, 0, W, H);
               x.drawImage(m, ...M.a, ...a);
-              if (W * H <= 2_400_000) {
+              if (W * H <= 4_500_000) {
                 const [axX, axY, axW, axH] = a;
                 const aImg = x.getImageData(axX, axY, axW, axH);
                 const cImg = x.getImageData(0, 0, W, H);

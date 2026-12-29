@@ -24,7 +24,13 @@ import {
   planVapMaskAtlasLayout,
 } from './vapDynamicMaskPacking';
 import { parseMp4BoxesTolerant } from './vapYyevaDetection';
-import { buildDeterministicVideoChunkTiming } from './giftStudioUtils';
+import {
+  buildDeterministicVideoChunkTiming,
+  buildMp4VideoEncoderConfigs,
+  computeVapSmartCompressionPlan,
+  ensureVapChunkColorSpaceMeta,
+  type VapSmartCompressMode,
+} from './giftStudioUtils';
 import { serializeDecomposedSvga } from './svgaEditorLogic';
 import { ensureMp3Id3Header, getOfficialAudioEntityType } from './svgaOfficialCodec';
 
@@ -1326,32 +1332,39 @@ async function encodeCanvasFramesToMp4Bytes(
     typeof (window as any).VideoEncoder !== 'undefined' &&
     typeof (window as any).VideoFrame !== 'undefined'
   ) {
-    const codecCandidates =
-      VW * VH <= 921_600
-        ? ['avc1.42E028', 'avc1.4D4028', 'avc1.42E01F', 'avc1.4D401F', 'avc1.42E01E', 'avc1.640028']
-        : VW * VH <= 2_097_152
-          ? ['avc1.42E02A', 'avc1.4D402A', 'avc1.42E028', 'avc1.4D4028', 'avc1.64002A']
-          : ['avc1.4D4033', 'avc1.42E033', 'avc1.4D402A', 'avc1.640033'];
-    let supportedConfig: any = null;
-    for (const latencyMode of ['realtime', undefined] as const) {
-      for (const codec of codecCandidates) {
-        const cfg: any = {
-          codec,
-          width: VW,
-          height: VH,
-          bitrate: Math.round(Math.min(40e6, Math.max(2.5e6, VW * VH * safeFps * 0.25))),
-          framerate: safeFps,
-          avc: { format: 'avc' },
-          ...(latencyMode ? { latencyMode } : {}),
-        };
-        try {
-          if ((await (window as any).VideoEncoder.isConfigSupported(cfg)).supported) {
-            supportedConfig = cfg;
-            break;
-          }
-        } catch {}
+    const rawSmartMode = String((window as any).__vapSmartCompressMode || 'balanced');
+    const smartMode: VapSmartCompressMode =
+      rawSmartMode === 'off' || rawSmartMode === 'hq' || rawSmartMode === 'balanced' || rawSmartMode === 'deep'
+        ? rawSmartMode
+        : 'balanced';
+    const smartPlan = computeVapSmartCompressionPlan({
+      mode: smartMode,
+      videoWidth: VW,
+      videoHeight: VH,
+      fps: safeFps,
+      qualityPercent: 100,
+    });
+    const encoderConfigs = buildMp4VideoEncoderConfigs(
+      VW,
+      VH,
+      safeFps,
+      smartPlan.targetBitrate,
+      true,
+      {
+        minBitrate: smartPlan.minBitrate,
+        preferVariableBitrate: smartPlan.preferVariableBitrate,
+        preferCabacMain: smartPlan.preferCabacMain,
+        preserveColorSpace: true,
       }
-      if (supportedConfig) break;
+    );
+    let supportedConfig: any = null;
+    for (const cfg of encoderConfigs) {
+      try {
+        if ((await (window as any).VideoEncoder.isConfigSupported(cfg)).supported) {
+          supportedConfig = cfg;
+          break;
+        }
+      } catch {}
     }
 
     if (supportedConfig) {
@@ -1384,8 +1397,15 @@ async function encodeCanvasFramesToMp4Bytes(
       const cvs = document.createElement('canvas');
       cvs.width = VW;
       cvs.height = VH;
-      const ctx = cvs.getContext('2d', { alpha: false })!;
-      const keyInterval = safeTotal <= 3 ? 1 : Math.min(safeFps, Math.max(2, Math.floor(safeTotal / 2)));
+      const ctx = (cvs.getContext('2d', { alpha: false, colorSpace: 'srgb' } as CanvasRenderingContext2DSettings) ||
+        cvs.getContext('2d', { alpha: false }))!;
+      const keyInterval =
+        safeTotal <= 3
+          ? 1
+          : Math.min(
+              Math.max(safeFps, Math.round(safeFps * smartPlan.gopSeconds)),
+              Math.max(2, Math.floor(safeTotal / 2))
+            );
 
       for (let k = 0; k < safeTotal; k++) {
         if (encErr) throw encErr;
@@ -1409,7 +1429,13 @@ async function encodeCanvasFramesToMp4Bytes(
       for (let idx = 0; idx < chunks.length; idx++) {
         const c = chunks[idx];
         const timing = buildDeterministicVideoChunkTiming(idx, safeFps, chunks.length, safeTotal);
-        mux.addVideoChunkRaw(c.data, c.type, timing.timestampUs, timing.durationUs, c.meta);
+        mux.addVideoChunkRaw(
+          c.data,
+          c.type,
+          timing.timestampUs,
+          timing.durationUs,
+          ensureVapChunkColorSpaceMeta(c.meta)
+        );
       }
       mux.finalize();
       return { bytes: new Uint8Array(target.buffer), actualExt: 'mp4' };
