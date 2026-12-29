@@ -23,16 +23,35 @@ export type EdgeFeatherStyle =
   | 'bokeh'
   | 'radial'
   | 'diamond'
-  | 'shatter';
+  | 'shatter'
+  | 'arch'
+  | 'heart'
+  | 'star'
+  | 'hexagon'
+  | 'ripples'
+  | 'petals'
+  | 'silk_curtain'
+  | 'diagonal_slash';
+
+export type EdgeFeatherStyleCategory = 'fog' | 'frame' | 'artistic';
 
 export function isApertureFeatherStyle(style?: EdgeFeatherStyle): boolean {
-  return style === 'vignette' || style === 'radial' || style === 'diamond';
+  return (
+    style === 'vignette' ||
+    style === 'radial' ||
+    style === 'diamond' ||
+    style === 'arch' ||
+    style === 'heart' ||
+    style === 'star' ||
+    style === 'hexagon'
+  );
 }
 
 export type EdgeFeatherFadeCurve = 'smooth' | 'soft' | 'deep';
 
 export interface EdgeFeatherStylePreset {
   id: EdgeFeatherStyle;
+  category: EdgeFeatherStyleCategory;
   nameAr: string;
   nameEn: string;
   descAr: string;
@@ -46,6 +65,7 @@ export interface EdgeFeatherStylePreset {
 export const EDGE_FEATHER_STYLE_PRESETS: EdgeFeatherStylePreset[] = [
   {
     id: 'smooth',
+    category: 'fog',
     nameAr: 'ناعم كلاسيكي',
     nameEn: 'Smooth',
     descAr: 'تدرج مستقيم ناعم',
@@ -57,6 +77,7 @@ export const EDGE_FEATHER_STYLE_PRESETS: EdgeFeatherStylePreset[] = [
   },
   {
     id: 'fog',
+    category: 'fog',
     nameAr: 'ضباب سحابي',
     nameEn: 'Cloud Fog',
     descAr: 'ضباب ناعم مثل السحب',
@@ -68,6 +89,7 @@ export const EDGE_FEATHER_STYLE_PRESETS: EdgeFeatherStylePreset[] = [
   },
   {
     id: 'smoke',
+    category: 'fog',
     nameAr: 'دخان متموج',
     nameEn: 'Curly Smoke',
     descAr: 'تموجات دخانية ملتفة',
@@ -79,6 +101,7 @@ export const EDGE_FEATHER_STYLE_PRESETS: EdgeFeatherStylePreset[] = [
   },
   {
     id: 'mist',
+    category: 'fog',
     nameAr: 'رذاذ خفيف',
     nameEn: 'Soft Mist',
     descAr: 'ضباب أفقي متدفق',
@@ -90,6 +113,7 @@ export const EDGE_FEATHER_STYLE_PRESETS: EdgeFeatherStylePreset[] = [
   },
   {
     id: 'wave',
+    category: 'artistic',
     nameAr: 'موجات حريرية',
     nameEn: 'Silk Wave',
     descAr: 'حافة مموجة انسيابية',
@@ -101,6 +125,7 @@ export const EDGE_FEATHER_STYLE_PRESETS: EdgeFeatherStylePreset[] = [
   },
   {
     id: 'vignette',
+    category: 'frame',
     nameAr: 'هالة سينمائية',
     nameEn: 'Cinema Halo',
     descAr: 'تدرج بيضاوي فخم',
@@ -112,6 +137,7 @@ export const EDGE_FEATHER_STYLE_PRESETS: EdgeFeatherStylePreset[] = [
   },
   {
     id: 'frost',
+    category: 'fog',
     nameAr: 'صقيع ناعم',
     nameEn: 'Soft Frost',
     descAr: 'تفتيت ثلجي مخملي',
@@ -123,6 +149,7 @@ export const EDGE_FEATHER_STYLE_PRESETS: EdgeFeatherStylePreset[] = [
   },
   {
     id: 'dissolve',
+    category: 'fog',
     nameAr: 'تلاشي عضوي',
     nameEn: 'Organic Puff',
     descAr: 'تلاشي سحابي متقطع',
@@ -134,6 +161,7 @@ export const EDGE_FEATHER_STYLE_PRESETS: EdgeFeatherStylePreset[] = [
   },
   {
     id: 'clouds',
+    category: 'fog',
     nameAr: 'غيوم كثيفة',
     nameEn: 'Cumulus Clouds',
     descAr: 'كتل غيوم واضحة وكثيفة',
@@ -145,6 +173,7 @@ export const EDGE_FEATHER_STYLE_PRESETS: EdgeFeatherStylePreset[] = [
   },
   {
     id: 'aurora',
+    category: 'artistic',
     nameAr: 'أشرطة الشفق',
     nameEn: 'Aurora Flow',
     descAr: 'تموجات مائلة انسيابية',
@@ -156,6 +185,7 @@ export const EDGE_FEATHER_STYLE_PRESETS: EdgeFeatherStylePreset[] = [
   },
   {
     id: 'brush',
+    category: 'artistic',
     nameAr: 'ضربة فرشاة',
     nameEn: 'Ink Brush',
     descAr: 'شعيرات فرشاة فنية ناعمة',
@@ -167,6 +197,7 @@ export const EDGE_FEATHER_STYLE_PRESETS: EdgeFeatherStylePreset[] = [
   },
   {
     id: 'torn',
+    category: 'artistic',
     nameAr: 'حافة ممزقة',
     nameEn: 'Torn Paper',
     descAr: 'تمزق ورق عضوي أنيق',
@@ -178,6 +209,7 @@ export const EDGE_FEATHER_STYLE_PRESETS: EdgeFeatherStylePreset[] = [
   },
   {
     id: 'bokeh',
+    category: 'artistic',
     nameAr: 'فقاعات ضوئية',
     nameEn: 'Bokeh Orbs',
     descAr: 'دوائر ضوئية متداخلة ناعمة',
@@ -189,6 +221,7 @@ export const EDGE_FEATHER_STYLE_PRESETS: EdgeFeatherStylePreset[] = [
   },
   {
     id: 'radial',
+    category: 'frame',
     nameAr: 'سبوت لايت',
     nameEn: 'Iris Spotlight',
     descAr: 'دائرة تركيز سينمائية صافية',
@@ -200,6 +233,7 @@ export const EDGE_FEATHER_STYLE_PRESETS: EdgeFeatherStylePreset[] = [
   },
   {
     id: 'diamond',
+    category: 'frame',
     nameAr: 'إطار ماسي',
     nameEn: 'Diamond Frame',
     descAr: 'قناع ماسي هندسي ناعم',
@@ -211,6 +245,7 @@ export const EDGE_FEATHER_STYLE_PRESETS: EdgeFeatherStylePreset[] = [
   },
   {
     id: 'shatter',
+    category: 'fog',
     nameAr: 'غبار متلاشي',
     nameEn: 'Pixel Dust',
     descAr: 'ذرات ناعمة تتلاشى للخارج',
@@ -219,6 +254,102 @@ export const EDGE_FEATHER_STYLE_PRESETS: EdgeFeatherStylePreset[] = [
     defaultStrength: 94,
     defaultSoftness: 34,
     defaultCurve: 'deep',
+  },
+  {
+    id: 'arch',
+    category: 'frame',
+    nameAr: 'قوس ملكي',
+    nameEn: 'Royal Arch',
+    descAr: 'إطار مقوّس فاخر بأطراف ناعمة',
+    descEn: 'Rounded luxury arch window',
+    defaultScale: 46,
+    defaultStrength: 18,
+    defaultSoftness: 64,
+    defaultCurve: 'smooth',
+  },
+  {
+    id: 'heart',
+    category: 'frame',
+    nameAr: 'إطار قلب',
+    nameEn: 'Soft Heart',
+    descAr: 'قناع قلب رومانسي متوهج',
+    descEn: 'Glowing soft heart aperture',
+    defaultScale: 48,
+    defaultStrength: 16,
+    defaultSoftness: 66,
+    defaultCurve: 'soft',
+  },
+  {
+    id: 'star',
+    category: 'frame',
+    nameAr: 'نجمة مضيئة',
+    nameEn: 'Star Glow',
+    descAr: 'إطار نجمة خماسية مشعة',
+    descEn: 'Radiant 5-point star frame',
+    defaultScale: 46,
+    defaultStrength: 18,
+    defaultSoftness: 58,
+    defaultCurve: 'smooth',
+  },
+  {
+    id: 'hexagon',
+    category: 'frame',
+    nameAr: 'سداسي فاخر',
+    nameEn: 'Hex Frame',
+    descAr: 'قناع سداسي هندسي متقن',
+    descEn: 'Precision luxury hex mask',
+    defaultScale: 48,
+    defaultStrength: 16,
+    defaultSoftness: 56,
+    defaultCurve: 'smooth',
+  },
+  {
+    id: 'ripples',
+    category: 'artistic',
+    nameAr: 'تموجات ماء',
+    nameEn: 'Water Ripples',
+    descAr: 'حلقات ماء دائرية متتالية',
+    descEn: 'Concentric water ripple rings',
+    defaultScale: 52,
+    defaultStrength: 86,
+    defaultSoftness: 54,
+    defaultCurve: 'smooth',
+  },
+  {
+    id: 'petals',
+    category: 'artistic',
+    nameAr: 'حافة بتلات',
+    nameEn: 'Petal Bloom',
+    descAr: 'أقواس زهرية ناعمة متكررة',
+    descEn: 'Scalloped floral petal edge',
+    defaultScale: 58,
+    defaultStrength: 84,
+    defaultSoftness: 46,
+    defaultCurve: 'smooth',
+  },
+  {
+    id: 'silk_curtain',
+    category: 'artistic',
+    nameAr: 'ستارة حرير',
+    nameEn: 'Silk Curtain',
+    descAr: 'طيات ستارة حريرية عمودية',
+    descEn: 'Vertical draped silk folds',
+    defaultScale: 56,
+    defaultStrength: 88,
+    defaultSoftness: 60,
+    defaultCurve: 'deep',
+  },
+  {
+    id: 'diagonal_slash',
+    category: 'artistic',
+    nameAr: 'مائل سينمائي',
+    nameEn: 'Diagonal Sweep',
+    descAr: 'شرائح تلاشي مائلة سريعة',
+    descEn: 'Dynamic diagonal fade bands',
+    defaultScale: 50,
+    defaultStrength: 86,
+    defaultSoftness: 50,
+    defaultCurve: 'smooth',
   },
 ];
 
@@ -270,8 +401,18 @@ export const INITIAL_EDGE_FEATHER: EdgeFeatherConfig = {
   fps: 15,
 };
 
-let cachedKey = '';
-let cachedCanvas: HTMLCanvasElement | null = null;
+const MAX_MASK_CACHE_ENTRIES = 24;
+const maskCanvasCache = new Map<string, HTMLCanvasElement>();
+const maskDataUrlCache = new Map<string, string>();
+
+function setLruCache<T>(map: Map<string, T>, key: string, value: T, max = MAX_MASK_CACHE_ENTRIES): void {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  if (map.size > max) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) map.delete(oldestKey);
+  }
+}
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   if (edge1 <= edge0) return x >= edge1 ? 1 : 0;
@@ -542,6 +683,39 @@ function sampleStyleField(
       const v = speck * 0.62 + cluster * 0.38;
       return Math.max(-1, Math.min(1, (v - 0.5) * 2.8));
     }
+    case 'ripples': {
+      // Concentric water ripple rings radiating softly from center
+      const phase = (seed % 100) * 0.19;
+      const dist = Math.hypot(nx - 0.5, ny - 0.5);
+      const rings = Math.sin(dist * (freq * 3.1) * Math.PI - phase);
+      const wobble = (fbm2D(nx * freq * 0.85, ny * freq * 0.85, seed + 73, 2) - 0.5) * 0.45;
+      return Math.max(-1, Math.min(1, rings * 0.78 + wobble));
+    }
+    case 'petals': {
+      // Scalloped botanical petal loops along edges
+      const phase = (seed % 100) * 0.11;
+      const scallopsX = Math.abs(Math.sin(nx * (freq * 0.95) * Math.PI + phase));
+      const scallopsY = Math.abs(Math.sin(ny * (freq * 0.95) * Math.PI + phase * 0.6));
+      const petal = Math.max(scallopsX, scallopsY) * 0.7 + ((scallopsX + scallopsY) * 0.5) * 0.3;
+      const subtle = (valueNoise2D(nx * freq * 1.5, ny * freq * 1.5, seed + 127) - 0.5) * 0.25;
+      return Math.max(-1, Math.min(1, (petal - 0.52) * 2.2 + subtle));
+    }
+    case 'silk_curtain': {
+      // Vertical draped silk folds creating theatrical curtain edges
+      const phase = (seed % 100) * 0.15;
+      const warp = (fbm2D(nx * freq * 0.5, ny * freq * 0.8, seed + 59, 2) - 0.5) * 0.35;
+      const folds = Math.sin((nx + warp * 0.2) * (freq * 1.65) * Math.PI + phase);
+      const sheen = Math.cos((ny * freq * 0.75 + nx * 1.1) * Math.PI + phase * 0.5) * 0.28;
+      return Math.max(-1, Math.min(1, folds * 0.8 + sheen));
+    }
+    case 'diagonal_slash': {
+      // Dynamic cinematic diagonal sweeping fade bands
+      const phase = (seed % 100) * 0.23;
+      const diag = nx * 0.74 - ny * 0.67;
+      const slash = Math.sin(diag * (freq * 2.15) * Math.PI + phase);
+      const softN = (fbm2D(nx * freq * 1.2, ny * freq * 1.2, seed + 193, 2) - 0.5) * 0.4;
+      return Math.max(-1, Math.min(1, slash * 0.82 + softN));
+    }
     default:
       return 0;
   }
@@ -620,6 +794,32 @@ export function evaluateEdgeFeather2D(
     } else if (style === 'radial') {
       const m = Math.max(rx, ry);
       d = Math.hypot((nx - cx) / m, (ny - cy) / m);
+    } else if (style === 'arch') {
+      // Luxury rounded-top royal arch window with flat soft bottom base
+      const ax = Math.abs(dx);
+      if (dy < 0) {
+        d = Math.hypot(ax, dy * 1.08);
+      } else {
+        d = Math.max(ax * 1.03, dy * 1.06);
+      }
+    } else if (style === 'heart') {
+      // Soft glowing symmetrical heart SDF approximation
+      const hx = dx * 1.18;
+      const hy = -dy * 1.12 - 0.1;
+      const topCurve = Math.abs(hx) * 0.72;
+      const hVal = hx * hx + Math.pow(hy - Math.sqrt(Math.max(0, topCurve)), 2);
+      d = Math.sqrt(Math.max(0, hVal)) * 0.92;
+    } else if (style === 'star') {
+      // Soft radiant 5-point star aperture
+      const angle = Math.atan2(dy, dx);
+      const rad = Math.hypot(dx, dy);
+      const starMod = 0.76 + 0.24 * Math.cos(5 * (angle + Math.PI / 2));
+      d = rad / Math.max(0.35, starMod);
+    } else if (style === 'hexagon') {
+      // Precision luxury hexagonal frame
+      const ax = Math.abs(dx);
+      const ay = Math.abs(dy);
+      d = Math.max(ax, ax * 0.5 + ay * 0.8660254) * 1.06;
     } else {
       d = Math.hypot(dx, dy);
     }
@@ -742,17 +942,22 @@ export function getEdgeFeatherMaskCanvas(
   const nSoft = Math.round(cfg.noiseSoftness ?? 68);
   const nSeed = Math.round(cfg.noiseSeed ?? 42);
 
-  // For organic noise masks, cap internal mask resolution cleanly at 360px for instant 60fps rendering
-  const maxDim = style === 'smooth' ? Math.max(1, Math.round(Math.max(W, H))) : 360;
+  // For organic noise masks, cap internal mask resolution cleanly at 200px for smooth 60fps rendering
+  // (soft fog/cloud/wave gradients upscale seamlessly with bilinear filtering, ~3.2x faster than 360px)
+  const maxDim = style === 'smooth' ? Math.max(1, Math.min(360, Math.round(Math.max(W, H)))) : 200;
   const origW = Math.max(1, Math.round(W));
   const origH = Math.max(1, Math.round(H));
-  const scaleFactor = style === 'smooth' ? 1 : Math.min(1, maxDim / Math.max(origW, origH));
+  const scaleFactor = Math.min(1, maxDim / Math.max(origW, origH));
   const w = Math.max(1, Math.round(origW * scaleFactor));
   const h = Math.max(1, Math.round(origH * scaleFactor));
 
   const key = `${w}x${h}_${cfg.topMargin}_${cfg.bottomMargin}_${cfg.leftMargin}_${cfg.rightMargin}_${cfg.featherRadius}_${style}_${nScale}_${nStrength}_${nSoft}_${nSeed}_${curve}`;
-  if (cachedCanvas && cachedKey === key) {
-    return cachedCanvas;
+  const cached = maskCanvasCache.get(key);
+  if (cached) {
+    // Refresh LRU position
+    maskCanvasCache.delete(key);
+    maskCanvasCache.set(key, cached);
+    return cached;
   }
 
   const canvas = document.createElement('canvas');
@@ -814,8 +1019,7 @@ export function getEdgeFeatherMaskCanvas(
   }
 
   ctx.putImageData(imgData, 0, 0);
-  cachedKey = key;
-  cachedCanvas = canvas;
+  setLruCache(maskCanvasCache, key, canvas);
   return canvas;
 }
 
@@ -841,7 +1045,7 @@ export function applyEdgeFeatherToContext(
   const mask = getEdgeFeatherMaskCanvas(W, H, cfg);
   ctx.save();
   ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
+  ctx.imageSmoothingQuality = 'medium';
   ctx.globalCompositeOperation = 'destination-in';
   ctx.drawImage(mask, 0, 0, W, H);
   ctx.restore();
@@ -889,8 +1093,15 @@ export function applyEdgeFeatherToStageView(cfg: EdgeFeatherConfig): void {
     return;
   }
 
-  const maskCanvas = getEdgeFeatherMaskCanvas(360, 360, cfg);
-  const dataUrl = maskCanvas.toDataURL('image/png');
+  const style: EdgeFeatherStyle = cfg.featherStyle ?? 'smooth';
+  const curve: EdgeFeatherFadeCurve = cfg.fadeCurve ?? 'smooth';
+  const urlKey = `${cfg.topMargin}_${cfg.bottomMargin}_${cfg.leftMargin}_${cfg.rightMargin}_${cfg.featherRadius}_${style}_${Math.round(cfg.noiseScale ?? 46)}_${Math.round(cfg.noiseStrength ?? 78)}_${Math.round(cfg.noiseSoftness ?? 68)}_${Math.round(cfg.noiseSeed ?? 42)}_${curve}`;
+  let dataUrl = maskDataUrlCache.get(urlKey);
+  if (!dataUrl) {
+    const maskCanvas = getEdgeFeatherMaskCanvas(240, 240, cfg);
+    dataUrl = maskCanvas.toDataURL('image/png');
+    setLruCache(maskDataUrlCache, urlKey, dataUrl);
+  }
   const maskUrl = `url("${dataUrl}")`;
 
   viewEl.classList.add('ef-active');

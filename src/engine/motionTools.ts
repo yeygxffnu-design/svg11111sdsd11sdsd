@@ -2523,7 +2523,8 @@ export function initMotionToolsFixed() {
 <header><div><b>Image Edit Tool</b><small>Replace, hide, or delete the image, and adjust text in the actual asset area</small></div><button id='mx' aria-label='Close'>✕</button></header>
 <div class='mb'><section class='ml'><div class='mh'><img id='mth' alt=''><div><b id='mname'></b><small id='msz'></small></div><div class='bgs' id='mbgs'>Preview Background <i data-c='chk' class='on'></i><i data-c='#000' style='background:#000'></i><i data-c='#fff' style='background:#fff'></i><i data-c='#888' style='background:#888'></i></div></div>
 <div class='mst chk' id='mstg'><canvas id='mc'></canvas></div><small id='mft' style='margin-top:8px'></small></section>
-<aside class='mr'><div class='card'><b>Image Actions</b><button class='g' id='mrep'>Replace Image</button><label class='tg'><span><b>Show Image</b><small>Off saves a same-size transparent image</small></span><input type='checkbox' id='mshow' checked></label><button class='rd' id='mdel'>Delete Image</button></div>
+<aside class='mr'><div class='card' id='mrncard'><label for='mrename' style='display:flex;justify-content:space-between;align-items:center;gap:6px'><b>اسم القطعة (داخل SVGA)</b><small style='color:var(--ac2);font-weight:700'>Rename</small></label><input type='text' id='mrename' dir='ltr' spellcheck='false' autocomplete='off' placeholder='e.g. star_icon' style='font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px'><small id='mrnmsg' style='color:var(--mu)'>غيّر الاسم وسيتم حفظه داخل ملف SVGA عند التصدير</small></div>
+<div class='card'><b>Image Actions</b><button class='g' id='mrep'>Replace Image</button><label class='tg'><span><b>Show Image</b><small>Off saves a same-size transparent image</small></span><input type='checkbox' id='mshow' checked></label><button class='rd' id='mdel'>Delete Image</button></div>
 <div class='card'><label class='tg'><b>Text</b><input type='checkbox' id='mton'></label><div id='mtb' hidden style='display:flex;flex-direction:column;gap:8px'>
 <small>Text</small><input type='text' id='mtxt' value='Sample text'>
 <small>Font</small><select id='mfont'><option value='0'>Arial / Helvetica</option><option value='1'>Georgia</option><option value='2'>Courier New</option><option value='3'>Impact</option><option value='4'>Trebuchet MS</option></select>
@@ -2549,6 +2550,172 @@ export function initMotionToolsFixed() {
       i.onerror = () => r(null);
       i.src = u;
     });
+  const escAssetAttr = (s: string) =>
+    String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  function validateRenameKey(oldKey: string, rawNewKey: string): { ok: boolean; trimmed: string; changed: boolean; error?: string } {
+    const trimmed = String(rawNewKey || '').trim();
+    if (!trimmed) {
+      return { ok: false, trimmed, changed: false, error: 'الاسم لا يمكن أن يكون فارغاً' };
+    }
+    if (/[\r\n\t\0]/.test(trimmed)) {
+      return { ok: false, trimmed, changed: false, error: 'الاسم يحتوي على أحرف غير صالحة' };
+    }
+    if (trimmed === oldKey) {
+      return { ok: true, trimmed, changed: false };
+    }
+    const existsInA = Object.prototype.hasOwnProperty.call(A, trimmed);
+    const existsInSv = Boolean(window.SV?.m?.im && Object.prototype.hasOwnProperty.call(window.SV.m.im, trimmed));
+    const existsInVi = Boolean(window.VI?.images && Object.prototype.hasOwnProperty.call(window.VI.images, trimmed));
+    if (existsInA || existsInSv || existsInVi) {
+      return { ok: false, trimmed, changed: true, error: `الاسم "${trimmed}" مستخدم بالفعل لقطعة أخرى` };
+    }
+    return { ok: true, trimmed, changed: true };
+  }
+  function replaceRecordKeyInPlace<T = any>(
+    obj: Record<string, T> | null | undefined,
+    oldKey: string,
+    newKey: string,
+    overrideVal?: T
+  ): void {
+    if (!obj || typeof obj !== 'object') return;
+    if (!Object.prototype.hasOwnProperty.call(obj, oldKey) && overrideVal === undefined) return;
+    const entries = Object.entries(obj);
+    for (const k of Object.keys(obj)) {
+      delete obj[k];
+    }
+    let inserted = false;
+    for (const [k, v] of entries) {
+      if (k === oldKey) {
+        if (!inserted) {
+          obj[newKey] = overrideVal !== undefined ? overrideVal : v;
+          inserted = true;
+        }
+      } else if (k !== newKey) {
+        obj[k] = v;
+      }
+    }
+    if (!inserted && overrideVal !== undefined) {
+      obj[newKey] = overrideVal;
+    }
+  }
+  function renameAssetKeyInPlace(oldKey: string, rawNewKey: string): { ok: boolean; newKey: string; error?: string } {
+    const check = validateRenameKey(oldKey, rawNewKey);
+    if (!check.ok) return { ok: false, newKey: oldKey, error: check.error };
+    if (!check.changed) return { ok: true, newKey: oldKey };
+    const newKey = check.trimmed;
+
+    const currentAssetUrl = A[oldKey];
+    replaceRecordKeyInPlace(A, oldKey, newKey, currentAssetUrl);
+
+    if (window.EDIT && Object.prototype.hasOwnProperty.call(window.EDIT, oldKey)) {
+      replaceRecordKeyInPlace(window.EDIT, oldKey, newKey);
+    }
+
+    const svMovieIm = window.SV?.m?.im || null;
+    if (svMovieIm && Object.prototype.hasOwnProperty.call(svMovieIm, oldKey)) {
+      replaceRecordKeyInPlace(svMovieIm, oldKey, newKey);
+    }
+    const rawImagesMap = (window as any).__svgaRawImages;
+    if (
+      rawImagesMap &&
+      rawImagesMap !== svMovieIm &&
+      Object.prototype.hasOwnProperty.call(rawImagesMap, oldKey)
+    ) {
+      replaceRecordKeyInPlace(rawImagesMap, oldKey, newKey);
+    }
+
+    if (window.SV) {
+      if (window.SV.bm && Object.prototype.hasOwnProperty.call(window.SV.bm, oldKey)) {
+        replaceRecordKeyInPlace(window.SV.bm, oldKey, newKey);
+      }
+      if (window.SV.m && Array.isArray(window.SV.m.sp)) {
+        window.SV.m.sp.forEach((sp: any) => {
+          if (!sp) return;
+          if (sp.key === oldKey) sp.key = newKey;
+          if (sp.mk === oldKey) sp.mk = newKey;
+        });
+      }
+    }
+
+    if (window.VI) {
+      if (window.VI.images && Object.prototype.hasOwnProperty.call(window.VI.images, oldKey)) {
+        replaceRecordKeyInPlace(window.VI.images, oldKey, newKey);
+      }
+      if (Array.isArray(window.VI.sprites)) {
+        window.VI.sprites.forEach((sp: any) => {
+          if (!sp) return;
+          if (sp.imageKey === oldKey) sp.imageKey = newKey;
+          if (sp.matteKey === oldKey) sp.matteKey = newKey;
+        });
+      }
+    }
+
+    if (window.SVP && window.SVP._videoItem) {
+      const vi = window.SVP._videoItem;
+      if (vi !== window.VI) {
+        if (vi.images && Object.prototype.hasOwnProperty.call(vi.images, oldKey)) {
+          replaceRecordKeyInPlace(vi.images, oldKey, newKey);
+        }
+        if (Array.isArray(vi.sprites)) {
+          vi.sprites.forEach((sp: any) => {
+            if (!sp) return;
+            if (sp.imageKey === oldKey) sp.imageKey = newKey;
+            if (sp.matteKey === oldKey) sp.matteKey = newKey;
+          });
+        }
+      }
+      if (currentAssetUrl) {
+        try {
+          window.SVP.setImage(currentAssetUrl, newKey);
+        } catch (_) {}
+      }
+    }
+
+    if (S) {
+      if (S._assetShines && Object.prototype.hasOwnProperty.call(S._assetShines, oldKey)) {
+        replaceRecordKeyInPlace(S._assetShines, oldKey, newKey);
+      }
+      if (Array.isArray(S._customVapSlots)) {
+        S._customVapSlots.forEach((sl: any) => {
+          if (sl && sl.assetKey === oldKey) sl.assetKey = newKey;
+        });
+      }
+      if (Array.isArray(S.meta?.dynamicSlots)) {
+        S.meta.dynamicSlots.forEach((sl: any) => {
+          if (sl && sl.assetKey === oldKey) sl.assetKey = newKey;
+        });
+      }
+      S._renamedAssetKeys = true;
+    }
+
+    if (Array.isArray((window as any).__WATERMARK_LAYERS)) {
+      (window as any).__WATERMARK_LAYERS.forEach((wm: any) => {
+        if (wm && wm.imageKey === oldKey) wm.imageKey = newKey;
+      });
+    }
+
+    if ((window as any).__lottieData) {
+      const ld = (window as any).__lottieData;
+      if (Array.isArray(ld.assets)) {
+        ld.assets.forEach((asset: any, idx: number) => {
+          const ak = String(asset?.id || `img_${idx}`);
+          if (ak === oldKey) asset.id = newKey;
+        });
+      }
+      if (Array.isArray(ld.layers)) {
+        ld.layers.forEach((ly: any) => {
+          if (ly && ly.refId === oldKey) ly.refId = newKey;
+        });
+      }
+    }
+
+    (window as any).__svgaAssetKeyRenamed = true;
+    return { ok: true, newKey };
+  }
   function mdraw() {
     const c = $('#mc'),
       x = c.getContext('2d'),
@@ -2569,9 +2736,31 @@ export function initMotionToolsFixed() {
     const s = Math.min(1, 380 / Math.max(W, H));
     c.style.width = W * s + 'px';
     c.style.height = H * s + 'px';
+    const rnCheck = validateRenameKey(M.k, M.newName ?? M.k);
+    const rnMsg = $('#mrnmsg');
+    if (rnMsg) {
+      if (!rnCheck.ok) {
+        rnMsg.textContent = rnCheck.error || 'اسم غير صالح';
+        rnMsg.style.color = '#ff8a94';
+      } else if (rnCheck.changed) {
+        rnMsg.textContent = `سيتم الحفظ بالاسم الجديد: ${rnCheck.trimmed}`;
+        rnMsg.style.color = '#5de0ad';
+      } else {
+        rnMsg.textContent = 'غيّر الاسم وسيتم حفظه داخل ملف SVGA عند التصدير';
+        rnMsg.style.color = 'var(--mu)';
+      }
+    }
+    const hasPending = Boolean(M.imgDirty || rnCheck.changed);
+    const canSave = hasPending && rnCheck.ok;
     $('#mft').textContent = 'The dashed box is the actual output asset area · ' + W + ' × ' + H;
-    $('#mst2').textContent = M.dirty ? 'Pending changes. Press Save Changes' : 'Please select operations to execute';
-    $('#msave').disabled = !M.dirty;
+    $('#mst2').textContent = !rnCheck.ok
+      ? rnCheck.error || 'اسم غير صالح'
+      : hasPending
+        ? rnCheck.changed && !M.imgDirty
+          ? `سيتم تغيير الاسم إلى: ${rnCheck.trimmed} · اضغط Save Changes`
+          : 'Pending changes. Press Save Changes'
+        : 'Please select operations to execute';
+    $('#msave').disabled = !canSave;
   }
   async function openEdit(k) {
     const allSlots = (window as any).__getEffectiveVapSlots?.(S) || S?.meta?.dynamicSlots || [];
@@ -2587,6 +2776,7 @@ export function initMotionToolsFixed() {
     const isTxtSlot = Boolean(vapSlot && vapSlot.isTextSlot);
     M = {
       k,
+      newName: k,
       cur: im,
       W: vapSlot ? vapSlot.w : im.naturalWidth,
       H: vapSlot ? vapSlot.h : im.naturalHeight,
@@ -2600,15 +2790,18 @@ export function initMotionToolsFixed() {
       x: 0.5,
       y: 0.5,
       dirty: isTxtSlot ? 1 : 0,
+      imgDirty: isTxtSlot ? 1 : 0,
       isVapMask: Boolean(vapSlot),
       hasCustomImg,
       vapSlot,
     };
     $('#mo').hidden = false;
-    $('#mth').src = A[k];
+    $('#mth').src = A[k] || fallbackUrl || '';
     $('#mname').textContent = vapSlot
       ? `قناع ديناميكي: ${vapSlot.srcTag} (${vapSlot.srcType === 'txt' ? 'نص / اسم' : 'صورة / طبقة'})`
       : 'Current Image: ' + k;
+    const renameInp = $('#mrename') as HTMLInputElement | null;
+    if (renameInp) renameInp.value = k;
     $('#msz').textContent = M.W + ' × ' + M.H;
     $('#mshow').checked = true;
     $('#mton').checked = Boolean(M.on);
@@ -2629,12 +2822,31 @@ export function initMotionToolsFixed() {
       if (!M) return;
       f();
       M.dirty = 1;
+      M.imgDirty = 1;
       mdraw();
     };
   $('#mx').onclick = $('#mcan').onclick = mclose;
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && M) mclose();
   });
+  const renameInputEl = $('#mrename') as HTMLInputElement | null;
+  if (renameInputEl) {
+    renameInputEl.oninput = () => {
+      if (!M) return;
+      M.newName = renameInputEl.value;
+      if (!M.isVapMask) {
+        const displayName = M.newName.trim() || M.k;
+        $('#mname').textContent = 'Current Image: ' + displayName;
+      }
+      mdraw();
+    };
+    renameInputEl.onkeydown = (e) => {
+      if (e.key === 'Enter' && M && !$('#msave')?.disabled) {
+        e.preventDefault();
+        $('#msave').click();
+      }
+    };
+  }
   $('#mrep').onclick = () => {
     const i = document.createElement('input');
     i.type = 'file';
@@ -2648,6 +2860,7 @@ export function initMotionToolsFixed() {
       M.show = 1;
       $('#mshow').checked = true;
       M.dirty = 1;
+      M.imgDirty = 1;
       mdraw();
     };
     i.click();
@@ -2716,6 +2929,7 @@ export function initMotionToolsFixed() {
     M.x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
     M.y = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
     M.dirty = 1;
+    M.imgDirty = 1;
     mdraw();
   };
   mc.onpointerdown = (e) => {
@@ -2731,17 +2945,31 @@ export function initMotionToolsFixed() {
     if (im) window.SV.bm[k] = await createImageBitmap(im);
   };
   $('#msave').onclick = () => {
-    const k = M.k;
+    if (!M) return;
+    const oldKey = M.k;
+    const renameCheck = validateRenameKey(oldKey, M.newName ?? oldKey);
+    if (!renameCheck.ok) {
+      toast(renameCheck.error || 'اسم غير صالح');
+      mdraw();
+      return;
+    }
+    const wantRename = renameCheck.changed;
+    const wantImgEdit = Boolean(M.imgDirty);
+    if (!wantRename && !wantImgEdit) {
+      mclose();
+      return;
+    }
+
     if (M.isVapMask && M.vapSlot && (M.del || !M.show)) {
       const slot = M.vapSlot;
       S._vapSlotReplacements = S._vapSlotReplacements || {};
       if (M.del) {
         delete S._vapSlotReplacements[slot.srcId];
-        if (window.EDIT) delete window.EDIT[k];
+        if (window.EDIT) delete window.EDIT[oldKey];
         const origUrl = S._vapOrigSilhouettes?.[slot.srcId] || '';
         if (origUrl) {
-          A[k] = origUrl;
-          const thImg = document.querySelector('.th[data-k="' + k + '"] img') as HTMLImageElement | null;
+          A[oldKey] = origUrl;
+          const thImg = document.querySelector('.th[data-k="' + CSS.escape(oldKey) + '"] img') as HTMLImageElement | null;
           if (thImg) thImg.src = origUrl;
         }
         toast('تمت إزالة الصورة المرفوعة واستعادة القناع الأصلي');
@@ -2762,17 +2990,42 @@ export function initMotionToolsFixed() {
       } else {
         (window as any).__syncNonVapMaskStageOverlay?.(S);
       }
+      if (wantRename) {
+        renameAssetKeyInPlace(oldKey, renameCheck.trimmed);
+        renderAssetCards(($('#q') as HTMLInputElement)?.value || '');
+      }
       (window as any).__refreshVapDynamicMasksPanel?.(S);
       mclose();
       return;
     }
-    const url = $('#mc').toDataURL('image/png');
-    A[k] = url;
-    const t = document.querySelector('.th[data-k="' + k + '"] img');
-    if (t) t.src = url;
-    applyEdit(url, k);
+
+    let finalKey = oldKey;
+    if (wantImgEdit) {
+      const url = $('#mc').toDataURL('image/png');
+      A[oldKey] = url;
+      applyEdit(url, oldKey);
+    }
+    if (wantRename) {
+      const renamed = renameAssetKeyInPlace(oldKey, renameCheck.trimmed);
+      if (!renamed.ok) {
+        toast(renamed.error || 'تعذر تغيير اسم القطعة');
+        return;
+      }
+      finalKey = renamed.newKey;
+      renderAssetCards(($('#q') as HTMLInputElement)?.value || '');
+    } else if (wantImgEdit) {
+      const t = document.querySelector('.th[data-k="' + CSS.escape(finalKey) + '"] img') as HTMLImageElement | null;
+      if (t) t.src = A[finalKey];
+    }
+
     mclose();
-    toast('Image updated');
+    if (wantRename && wantImgEdit) {
+      toast(`تم تحديث الصورة وتغيير الاسم إلى "${finalKey}" — احفظ/صدّر ملف SVGA للاحتفاظ بالاسم`);
+    } else if (wantRename) {
+      toast(`تم تغيير اسم القطعة إلى "${finalKey}" — اضغط تصدير لحفظه داخل ملف SVGA`);
+    } else {
+      toast('Image updated');
+    }
   };
   async function copyImg(k) {
     const im = await imgOf(A[k]),
@@ -2978,17 +3231,18 @@ export function initMotionToolsFixed() {
     assetsContainer.innerHTML = keys
       .map((k) => {
         const src = A[k];
-        return `<div class="th" title="${k}" data-k="${k}">
+        const ek = escAssetAttr(k);
+        return `<div class="th" title="${ek}" data-k="${ek}">
           <div class="th-img-wrap">
-            <img src="${src}" alt="${k}" loading="lazy" />
+            <img src="${src}" alt="${ek}" loading="lazy" />
           </div>
           <div class="th-info">
-            <span class="th-name" title="${k}">${k}</span>
+            <span class="th-name" title="${ek}">${ek}</span>
             <span class="ac">
-              <button class="rp" title="استبدال بقطعة / صورة أخرى" aria-label="Replace ${k}">🔄</button>
-              <button class="ed" title="تعديل الصورة" aria-label="Edit ${k}">✎</button>
-              <button class="cp" title="نسخ الصورة" aria-label="Copy ${k}">⧉</button>
-              <button class="pv" title="تكبير ومعاينة" aria-label="Preview ${k}">🔍</button>
+              <button class="rp" title="استبدال بقطعة / صورة أخرى" aria-label="Replace ${ek}">🔄</button>
+              <button class="ed" title="تعديل الصورة وتغيير الاسم" aria-label="Edit ${ek}">✎</button>
+              <button class="cp" title="نسخ الصورة" aria-label="Copy ${ek}">⧉</button>
+              <button class="pv" title="تكبير ومعاينة" aria-label="Preview ${ek}">🔍</button>
             </span>
           </div>
         </div>`;
@@ -3181,52 +3435,8 @@ export function initMotionToolsFixed() {
 
       const trimmedNewName = (op.newName || '').trim();
       if (trimmedNewName && trimmedNewName !== key) {
-        const currentVal = A[key];
-        delete A[key];
-        A[trimmedNewName] = currentVal;
-
-        if (window.EDIT && window.EDIT[key]) {
-          window.EDIT[trimmedNewName] = window.EDIT[key];
-        }
-        if (window.SV) {
-          if (window.SV.bm && window.SV.bm[key]) {
-            window.SV.bm[trimmedNewName] = window.SV.bm[key];
-          }
-          if (window.SV.m && Array.isArray(window.SV.m.sp)) {
-            window.SV.m.sp.forEach((s: any) => {
-              if (s.key === key) s.key = trimmedNewName;
-            });
-          }
-        }
-        if (window.SVP && window.SVP._videoItem) {
-          const vi = window.SVP._videoItem;
-          if (vi.images && vi.images[key]) {
-            vi.images[trimmedNewName] = vi.images[key];
-          }
-          if (Array.isArray(vi.sprites)) {
-            vi.sprites.forEach((sp: any) => {
-              if (sp.imageKey === key) sp.imageKey = trimmedNewName;
-            });
-          }
-          try {
-            window.SVP.setImage(currentVal, trimmedNewName);
-          } catch (_) {}
-        }
-        if ((window as any).__lottieData) {
-          const ld = (window as any).__lottieData;
-          if (Array.isArray(ld.assets)) {
-            ld.assets.forEach((asset: any, idx: number) => {
-              const ak = String(asset?.id || `img_${idx}`);
-              if (ak === key) asset.id = trimmedNewName;
-            });
-          }
-          if (Array.isArray(ld.layers)) {
-            ld.layers.forEach((ly: any) => {
-              if (ly && ly.refId === key) ly.refId = trimmedNewName;
-            });
-          }
-        }
-        opsApplied++;
+        const renamed = renameAssetKeyInPlace(key, trimmedNewName);
+        if (renamed.ok) opsApplied++;
       }
     }
 
@@ -3914,6 +4124,7 @@ export function initMotionToolsFixed() {
     window.VI = null;
     (window as any).__lottieData = null;
     window.EDIT = {};
+    (window as any).__svgaAssetKeyRenamed = false;
     const vapMasksEl = document.getElementById('vapDynamicMasksPanel');
     if (vapMasksEl) {
       vapMasksEl.style.display = 'none';
@@ -5882,6 +6093,7 @@ export function initMotionToolsFixed() {
         );
         const hasPagEdits =
           Boolean(window.AU?.dirty) ||
+          Boolean((window as any).__svgaAssetKeyRenamed) ||
           Object.keys(window.EDIT || {}).length > 0 ||
           Boolean((window as any).__WATERMARK_LAYERS?.length) ||
           Boolean((window as any).__chromaKey?.enabled) ||
@@ -8716,6 +8928,8 @@ export function initMotionToolsFixed() {
           );
           const hasEdits =
             AU.dirty ||
+            Boolean((window as any).__svgaAssetKeyRenamed) ||
+            Boolean(S?._renamedAssetKeys) ||
             Object.keys(window.EDIT || {}).length > 0 ||
             Boolean((window as any).__WATERMARK_LAYERS?.length) ||
             hasActiveAssetShines ||
@@ -10300,6 +10514,7 @@ export function initMotionToolsFixed() {
       stopP();
       Object.assign(AU, { cur: null, add: null, vol: 1, del: false, dirty: false, mix: null, detectPromise: null });
       window.EDIT = {};
+      (window as any).__svgaAssetKeyRenamed = false;
       setBox();
       await _lz(f);
       const p = detect(f);

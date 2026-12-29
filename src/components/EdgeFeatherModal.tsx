@@ -4,6 +4,7 @@ import {
   EdgeFeatherConfig,
   EdgeFeatherFadeCurve,
   EdgeFeatherStyle,
+  EdgeFeatherStyleCategory,
   MAX_EDGE_FEATHER_MARGIN_PCT,
   clampEdgeFeatherMargin,
   applyEdgeFeatherToContext,
@@ -44,6 +45,7 @@ export default function EdgeFeatherModal({
   const [noiseSeed, setNoiseSeed] = useState<number>(config.noiseSeed ?? 42);
   const [fadeCurve, setFadeCurve] = useState<EdgeFeatherFadeCurve>(config.fadeCurve ?? 'smooth');
   const [previewMaskMode, setPreviewMaskMode] = useState<'normal' | 'split' | 'mask'>('normal');
+  const [styleCategory, setStyleCategory] = useState<'all' | EdgeFeatherStyleCategory>('all');
   const [draggingSide, setDraggingSide] = useState<DragSide>(null);
   const [isBaking, setIsBaking] = useState<boolean>(false);
 
@@ -59,7 +61,7 @@ export default function EdgeFeatherModal({
   const [draggingThumb, setDraggingThumb] = useState<'start' | 'end' | null>(null);
   const [filmstripThumbs, setFilmstripThumbs] = useState<string[]>([]);
 
-  const [aspectSize, setAspectSize] = useState<{ w: number; h: number }>({ w: 360, h: 360 });
+  const [aspectSize, setAspectSize] = useState<{ w: number; h: number }>({ w: 420, h: 420 });
   const [bgState, setBgState] = useState<{ type: 'chk' | 'color' | 'image'; val: string }>({
     type: 'chk',
     val: 'chk',
@@ -76,6 +78,66 @@ export default function EdgeFeatherModal({
     trimEndTime: 4.0,
   });
   trimDragStateRef.current = { totalDuration, trimStartTime, trimEndTime };
+
+  const livePreviewStateRef = useRef<{
+    featherEnabled: boolean;
+    topMargin: number;
+    bottomMargin: number;
+    leftMargin: number;
+    rightMargin: number;
+    featherRadius: number;
+    featherStyle: EdgeFeatherStyle;
+    noiseScale: number;
+    noiseStrength: number;
+    noiseSoftness: number;
+    noiseSeed: number;
+    fadeCurve: EdgeFeatherFadeCurve;
+    previewMaskMode: 'normal' | 'split' | 'mask';
+    trimEnabled: boolean;
+    trimStartTime: number;
+    trimEndTime: number;
+    isPlayingTrim: boolean;
+    draggingThumb: 'start' | 'end' | null;
+  }>({
+    featherEnabled,
+    topMargin,
+    bottomMargin,
+    leftMargin,
+    rightMargin,
+    featherRadius,
+    featherStyle,
+    noiseScale,
+    noiseStrength,
+    noiseSoftness,
+    noiseSeed,
+    fadeCurve,
+    previewMaskMode,
+    trimEnabled,
+    trimStartTime,
+    trimEndTime,
+    isPlayingTrim,
+    draggingThumb,
+  });
+  livePreviewStateRef.current = {
+    featherEnabled,
+    topMargin,
+    bottomMargin,
+    leftMargin,
+    rightMargin,
+    featherRadius,
+    featherStyle,
+    noiseScale,
+    noiseStrength,
+    noiseSoftness,
+    noiseSeed,
+    fadeCurve,
+    previewMaskMode,
+    trimEnabled,
+    trimStartTime,
+    trimEndTime,
+    isPlayingTrim,
+    draggingThumb,
+  };
 
   const selectPreviewBg = (val: string, isImage = false) => {
     if (isImage) {
@@ -467,58 +529,68 @@ export default function EdgeFeatherModal({
     };
   }, [open, trimEnabled, trimStartTime, trimEndTime]);
 
-  // Live animation preview loop with real-time Edge Feather alpha masking and duration trimming
+  // Live animation preview loop — mounted ONCE while modal is open so sliders/styles never stall or jump playback
   useEffect(() => {
     if (!open) return;
     let rafId = 0;
     const loopStartTime = performance.now();
 
-    const isFeatherActive =
-      featherEnabled &&
-      (topMargin > 0 ||
-        bottomMargin > 0 ||
-        leftMargin > 0 ||
-        rightMargin > 0 ||
-        featherRadius > 0 ||
-        isApertureFeatherStyle(featherStyle));
+    let cachedSrc: HTMLCanvasElement | HTMLVideoElement | HTMLImageElement | null = null;
+    let cachedVideoEl: HTMLVideoElement | null = null;
+    let lastSrcQueryAt = 0;
 
-    const draftCfg: EdgeFeatherConfig = {
-      enabled: isFeatherActive,
-      topMargin,
-      bottomMargin,
-      leftMargin,
-      rightMargin,
-      featherRadius,
-      featherStyle,
-      noiseScale,
-      noiseStrength,
-      noiseSoftness,
-      noiseSeed,
-      fadeCurve,
-      trimEnabled,
-      trimStartTime,
-      trimEndTime,
-    };
-
-    const findStageSource = (): HTMLCanvasElement | HTMLVideoElement | HTMLImageElement | null => {
-      const viewEl = document.getElementById('view');
-      if (!viewEl) return null;
-      const canvases = Array.from(viewEl.querySelectorAll('canvas'));
-      const visibleCanvas =
-        canvases.find((c) => c.width > 0 && c.height > 0 && c.style.display !== 'none') ||
-        canvases[0];
-      if (visibleCanvas && visibleCanvas.width > 0 && visibleCanvas.height > 0) {
-        return visibleCanvas;
+    const findStageSource = (now: number): {
+      src: HTMLCanvasElement | HTMLVideoElement | HTMLImageElement | null;
+      videoEl: HTMLVideoElement | null;
+    } => {
+      const srcValid =
+        cachedSrc &&
+        cachedSrc.isConnected &&
+        ((cachedSrc instanceof HTMLCanvasElement && cachedSrc.width > 0 && cachedSrc.height > 0 && cachedSrc.style.display !== 'none') ||
+          (cachedSrc instanceof HTMLVideoElement && cachedSrc.videoWidth > 0) ||
+          (cachedSrc instanceof HTMLImageElement && cachedSrc.naturalWidth > 0));
+      if (srcValid && now - lastSrcQueryAt < 500) {
+        return {
+          src: cachedSrc,
+          videoEl: cachedVideoEl && cachedVideoEl.isConnected ? cachedVideoEl : null,
+        };
       }
-      const vid = viewEl.querySelector('video');
+      lastSrcQueryAt = now;
+      const viewEl = document.getElementById('view');
+      if (!viewEl) {
+        cachedSrc = null;
+        cachedVideoEl = null;
+        return { src: null, videoEl: null };
+      }
+      const vid = viewEl.querySelector('video') as HTMLVideoElement | null;
+      cachedVideoEl = vid;
+      const canvases = viewEl.querySelectorAll('canvas');
+      let visibleCanvas: HTMLCanvasElement | null = null;
+      for (let i = 0; i < canvases.length; i++) {
+        const c = canvases[i];
+        if (c.width > 0 && c.height > 0 && c.style.display !== 'none') {
+          visibleCanvas = c;
+          break;
+        }
+      }
+      if (!visibleCanvas && canvases.length > 0 && canvases[0].width > 0 && canvases[0].height > 0) {
+        visibleCanvas = canvases[0];
+      }
+      if (visibleCanvas) {
+        cachedSrc = visibleCanvas;
+        return { src: visibleCanvas, videoEl: vid };
+      }
       if (vid && vid.videoWidth > 0 && vid.videoHeight > 0) {
-        return vid;
+        cachedSrc = vid;
+        return { src: vid, videoEl: vid };
       }
       const img = viewEl.querySelector('img');
       if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
-        return img;
+        cachedSrc = img;
+        return { src: img, videoEl: vid };
       }
-      return null;
+      cachedSrc = null;
+      return { src: null, videoEl: vid };
     };
 
     const drawFallbackEmblem = (ctx: CanvasRenderingContext2D, W: number, H: number) => {
@@ -558,11 +630,13 @@ export default function EdgeFeatherModal({
     let lastDrawAt = 0;
     let lastTimeUiAt = 0;
     let lastReportedTime = -1;
+    let lastAspectW = 0;
+    let lastAspectH = 0;
     let timerId = 0;
     let cancelled = false;
     const reportPlaybackTime = (t: number, now: number) => {
-      if (now - lastTimeUiAt < 250) return;
-      if (Math.abs(t - lastReportedTime) < 0.05) return;
+      if (now - lastTimeUiAt < 280) return;
+      if (Math.abs(t - lastReportedTime) < 0.06) return;
       lastTimeUiAt = now;
       lastReportedTime = t;
       setPlaybackTime(t);
@@ -579,34 +653,56 @@ export default function EdgeFeatherModal({
         lastDrawAt = now;
         const cv = canvasRef.current;
         if (cv) {
-          const src = findStageSource();
+          const st = livePreviewStateRef.current;
+          const isFeatherActive =
+            st.featherEnabled &&
+            (st.topMargin > 0 ||
+              st.bottomMargin > 0 ||
+              st.leftMargin > 0 ||
+              st.rightMargin > 0 ||
+              st.featherRadius > 0 ||
+              isApertureFeatherStyle(st.featherStyle));
 
-          // Detect underlying video element independently of the drawable canvas (critical for VAP/YYEVA & chroma-keyed videos!)
-          const videoEl =
-            src instanceof HTMLVideoElement
-              ? src
-              : (document.querySelector('#view video') as HTMLVideoElement | null);
+          const draftCfg: EdgeFeatherConfig = {
+            enabled: isFeatherActive,
+            topMargin: st.topMargin,
+            bottomMargin: st.bottomMargin,
+            leftMargin: st.leftMargin,
+            rightMargin: st.rightMargin,
+            featherRadius: st.featherRadius,
+            featherStyle: st.featherStyle,
+            noiseScale: st.noiseScale,
+            noiseStrength: st.noiseStrength,
+            noiseSoftness: st.noiseSoftness,
+            noiseSeed: st.noiseSeed,
+            fadeCurve: st.fadeCurve,
+            trimEnabled: st.trimEnabled,
+            trimStartTime: st.trimStartTime,
+            trimEndTime: st.trimEndTime,
+          };
+
+          const { src, videoEl } = findStageSource(now);
           const hasLiveVideo = Boolean(videoEl && Number.isFinite(videoEl.duration) && videoEl.duration > 0);
 
           // Duration Trim loop sync
-          if (trimEnabled && trimEndTime > trimStartTime && isPlayingTrim && !draggingThumb) {
+          if (st.trimEnabled && st.trimEndTime > st.trimStartTime && st.isPlayingTrim && !st.draggingThumb) {
             if (hasLiveVideo && videoEl) {
               reportPlaybackTime(videoEl.currentTime, now);
-              if (videoEl.currentTime < trimStartTime - 0.05 || videoEl.currentTime >= trimEndTime - 0.04) {
+              if (videoEl.currentTime < st.trimStartTime - 0.05 || videoEl.currentTime >= st.trimEndTime - 0.04) {
                 try {
-                  videoEl.currentTime = trimStartTime;
+                  videoEl.currentTime = st.trimStartTime;
                 } catch (_) {}
               }
             } else {
-              const trimSpan = Math.max(0.1, trimEndTime - trimStartTime);
+              const trimSpan = Math.max(0.1, st.trimEndTime - st.trimStartTime);
               const elapsedSec = (performance.now() - loopStartTime) / 1000;
-              const currentRelTime = trimStartTime + (elapsedSec % trimSpan);
+              const currentRelTime = st.trimStartTime + (elapsedSec % trimSpan);
               reportPlaybackTime(currentRelTime, now);
               if (typeof (window as any).__seekMotionFrameOrTime === 'function') {
                 (window as any).__seekMotionFrameOrTime(currentRelTime);
               }
             }
-          } else if (hasLiveVideo && videoEl && !draggingThumb) {
+          } else if (hasLiveVideo && videoEl && !st.draggingThumb) {
             reportPlaybackTime(videoEl.currentTime, now);
           }
 
@@ -623,83 +719,94 @@ export default function EdgeFeatherModal({
             srcH = src.naturalHeight || 350;
           }
 
-          const maxBox = 350;
-          const scale = Math.min(maxBox / srcW, maxBox / srcH);
-          const dispW = Math.max(120, Math.round(srcW * scale));
-          const dispH = Math.max(120, Math.round(srcH * scale));
+          const maxDisplayBox = 460;
+          const displayScale = Math.min(maxDisplayBox / srcW, maxDisplayBox / srcH);
+          const dispW = Math.max(140, Math.round(srcW * displayScale));
+          const dispH = Math.max(140, Math.round(srcH * displayScale));
 
-          if (cv.width !== dispW || cv.height !== dispH) {
-            cv.width = dispW;
-            cv.height = dispH;
+          if (lastAspectW !== dispW || lastAspectH !== dispH) {
+            lastAspectW = dispW;
+            lastAspectH = dispH;
             setAspectSize({ w: dispW, h: dispH });
+          }
+
+          // Keep internal canvas backing buffer lightweight for smooth real-time playback
+          const maxBuf = 360;
+          const bufScale = Math.min(1, maxBuf / Math.max(dispW, dispH));
+          const bufW = Math.max(120, Math.round(dispW * bufScale));
+          const bufH = Math.max(120, Math.round(dispH * bufScale));
+
+          if (cv.width !== bufW || cv.height !== bufH) {
+            cv.width = bufW;
+            cv.height = bufH;
           }
 
           const ctx = cv.getContext('2d');
           if (ctx) {
-            ctx.clearRect(0, 0, dispW, dispH);
-            if (previewMaskMode === 'mask') {
+            ctx.clearRect(0, 0, bufW, bufH);
+            if (st.previewMaskMode === 'mask') {
               ctx.fillStyle = '#000000';
-              ctx.fillRect(0, 0, dispW, dispH);
+              ctx.fillRect(0, 0, bufW, bufH);
               if (isFeatherActive) {
-                const mCv = getEdgeFeatherMaskCanvas(dispW, dispH, draftCfg);
+                const mCv = getEdgeFeatherMaskCanvas(bufW, bufH, draftCfg);
                 ctx.save();
                 ctx.imageSmoothingEnabled = true;
-                ctx.imageSmoothingQuality = 'high';
-                ctx.drawImage(mCv, 0, 0, dispW, dispH);
+                ctx.imageSmoothingQuality = 'medium';
+                ctx.drawImage(mCv, 0, 0, bufW, bufH);
                 ctx.restore();
               } else {
                 ctx.fillStyle = '#ffffff';
-                ctx.fillRect(0, 0, dispW, dispH);
+                ctx.fillRect(0, 0, bufW, bufH);
               }
-            } else if (previewMaskMode === 'split') {
-              const half = Math.floor(dispW / 2);
+            } else if (st.previewMaskMode === 'split') {
+              const half = Math.floor(bufW / 2);
               // Left half: feathered color preview
               ctx.save();
               ctx.beginPath();
-              ctx.rect(0, 0, half, dispH);
+              ctx.rect(0, 0, half, bufH);
               ctx.clip();
               if (src) {
                 try {
-                  ctx.drawImage(src, 0, 0, dispW, dispH);
+                  ctx.drawImage(src, 0, 0, bufW, bufH);
                 } catch {
-                  drawFallbackEmblem(ctx, dispW, dispH);
+                  drawFallbackEmblem(ctx, bufW, bufH);
                 }
               } else {
-                drawFallbackEmblem(ctx, dispW, dispH);
+                drawFallbackEmblem(ctx, bufW, bufH);
               }
-              applyEdgeFeatherToContext(ctx, dispW, dispH, draftCfg);
+              applyEdgeFeatherToContext(ctx, bufW, bufH, draftCfg);
               ctx.restore();
               // Right half: pure black->white alpha mask (exact MP4 dual-channel view!)
               ctx.save();
               ctx.beginPath();
-              ctx.rect(half, 0, dispW - half, dispH);
+              ctx.rect(half, 0, bufW - half, bufH);
               ctx.clip();
               ctx.fillStyle = '#000000';
-              ctx.fillRect(half, 0, dispW - half, dispH);
+              ctx.fillRect(half, 0, bufW - half, bufH);
               if (isFeatherActive) {
-                const mCv = getEdgeFeatherMaskCanvas(dispW, dispH, draftCfg);
+                const mCv = getEdgeFeatherMaskCanvas(bufW, bufH, draftCfg);
                 ctx.imageSmoothingEnabled = true;
-                ctx.imageSmoothingQuality = 'high';
-                ctx.drawImage(mCv, 0, 0, dispW, dispH);
+                ctx.imageSmoothingQuality = 'medium';
+                ctx.drawImage(mCv, 0, 0, bufW, bufH);
               } else {
                 ctx.fillStyle = '#ffffff';
-                ctx.fillRect(half, 0, dispW - half, dispH);
+                ctx.fillRect(half, 0, bufW - half, bufH);
               }
               ctx.restore();
               // Crisp center divider line
               ctx.fillStyle = 'rgba(167,139,250,0.85)';
-              ctx.fillRect(half - 1, 0, 2, dispH);
+              ctx.fillRect(half - 1, 0, 2, bufH);
             } else {
               if (src) {
                 try {
-                  ctx.drawImage(src, 0, 0, dispW, dispH);
+                  ctx.drawImage(src, 0, 0, bufW, bufH);
                 } catch {
-                  drawFallbackEmblem(ctx, dispW, dispH);
+                  drawFallbackEmblem(ctx, bufW, bufH);
                 }
               } else {
-                drawFallbackEmblem(ctx, dispW, dispH);
+                drawFallbackEmblem(ctx, bufW, bufH);
               }
-              applyEdgeFeatherToContext(ctx, dispW, dispH, draftCfg);
+              applyEdgeFeatherToContext(ctx, bufW, bufH, draftCfg);
             }
           }
         }
@@ -713,36 +820,17 @@ export default function EdgeFeatherModal({
       cancelAnimationFrame(rafId);
       if (timerId) clearTimeout(timerId);
     };
-  }, [
-    open,
-    featherEnabled,
-    topMargin,
-    bottomMargin,
-    leftMargin,
-    rightMargin,
-    featherRadius,
-    featherStyle,
-    noiseScale,
-    noiseStrength,
-    noiseSoftness,
-    noiseSeed,
-    fadeCurve,
-    previewMaskMode,
-    trimEnabled,
-    trimStartTime,
-    trimEndTime,
-    isPlayingTrim,
-    fps,
-  ]);
+  }, [open]);
 
+  // Fixed seed (42) for style selector thumbnails so shuffling or opening the modal is instantaneous
   const miniThumbs = useMemo(() => {
     if (!open) return {} as Record<string, string>;
     const map: Record<string, string> = {};
     for (const preset of EDGE_FEATHER_STYLE_PRESETS) {
-      map[preset.id] = getMiniFeatherPreviewDataUrl(preset.id, noiseSeed);
+      map[preset.id] = getMiniFeatherPreviewDataUrl(preset.id, 42);
     }
     return map;
-  }, [open, noiseSeed]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -874,6 +962,48 @@ export default function EdgeFeatherModal({
     }
   };
 
+  const applyStrengthPreset = (level: 'soft' | 'medium' | 'strong' | 'deep') => {
+    setFeatherEnabled(true);
+    const isAp = isApertureFeatherStyle(featherStyle);
+    if (level === 'soft') {
+      setTopMargin(isAp ? 10 : 12);
+      setBottomMargin(isAp ? 10 : 10);
+      setLeftMargin(isAp ? 8 : 0);
+      setRightMargin(isAp ? 8 : 0);
+      setFeatherRadius(65);
+      setNoiseSoftness(72);
+      setFadeCurve('soft');
+    } else if (level === 'medium') {
+      setTopMargin(isAp ? 16 : 18);
+      setBottomMargin(isAp ? 16 : 16);
+      setLeftMargin(isAp ? 12 : 8);
+      setRightMargin(isAp ? 12 : 8);
+      setFeatherRadius(105);
+      setNoiseSoftness(64);
+      setFadeCurve('smooth');
+    } else if (level === 'strong') {
+      setTopMargin(isAp ? 22 : 26);
+      setBottomMargin(isAp ? 22 : 24);
+      setLeftMargin(isAp ? 18 : 14);
+      setRightMargin(isAp ? 18 : 14);
+      setFeatherRadius(145);
+      setNoiseSoftness(56);
+      setFadeCurve('deep');
+    } else {
+      setTopMargin(isAp ? 28 : 34);
+      setBottomMargin(isAp ? 28 : 30);
+      setLeftMargin(isAp ? 24 : 20);
+      setRightMargin(isAp ? 24 : 20);
+      setFeatherRadius(185);
+      setNoiseSoftness(76);
+      setFadeCurve('deep');
+    }
+    if (featherStyle === 'smooth') {
+      setFeatherStyle('fog');
+      setNoiseStrength(78);
+    }
+  };
+
   const handleBakeTransparency = async () => {
     if (!isFeatherCurrentlyActive) {
       triggerToast(
@@ -998,8 +1128,7 @@ export default function EdgeFeatherModal({
         position: 'fixed',
         inset: 0,
         zIndex: 9999,
-        background: 'rgba(0, 0, 0, 0.82)',
-        backdropFilter: 'blur(8px)',
+        background: 'rgba(6, 6, 11, 0.92)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -1013,122 +1142,151 @@ export default function EdgeFeatherModal({
         role="dialog"
         aria-label="Edge Feather & Duration Trim"
         dir="ltr"
+        className="ef-studio-modal"
         style={{
-          background: '#141418',
-          border: '1px solid #282832',
-          borderRadius: '12px',
-          width: 'min(940px, 97vw)',
-          maxHeight: '94vh',
-          overflow: 'auto',
-          boxShadow: '0 24px 80px rgba(0, 0, 0, 0.9)',
+          background: '#131318',
+          border: '1px solid #2b2b38',
+          borderRadius: '14px',
+          width: 'min(1480px, 97vw)',
+          height: 'min(94vh, 980px)',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+          boxShadow: '0 28px 90px rgba(0, 0, 0, 0.92), 0 0 0 1px rgba(139, 92, 246, 0.14)',
           color: '#f4f4f6',
-          padding: '24px 28px 28px',
           position: 'relative',
           fontFamily: 'Inter, "Cairo", "Segoe UI", system-ui, sans-serif',
         }}
       >
-        {/* Top-Right Close Button */}
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
+        {/* Fixed Compact Studio Header */}
+        <div
           style={{
-            position: 'absolute',
-            top: '16px',
-            right: '16px',
-            width: '38px',
-            height: '32px',
-            borderRadius: '6px',
-            background: '#1e1e24',
-            border: '1px solid #2c2c35',
-            color: '#ef4444',
-            display: 'grid',
-            placeItems: 'center',
-            cursor: 'pointer',
+            flexShrink: 0,
+            padding: '14px 22px',
+            borderBottom: '1px solid #262634',
+            background: 'linear-gradient(180deg, #191922 0%, #14141b 100%)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '14px',
           }}
         >
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <line x1="18" y1="6" x2="6" y2="18" />
-            <line x1="6" y1="6" x2="18" y2="18" />
-          </svg>
-        </button>
-
-        {/* Header */}
-        <div style={{ marginBottom: '20px', paddingRight: '48px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <h2
-              style={{
-                margin: '0',
-                fontSize: '18px',
-                fontWeight: 700,
-                color: '#ffffff',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-              }}
-            >
-              <span>Edge Feather & Duration Trim</span>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <h2
+                style={{
+                  margin: 0,
+                  fontSize: '17px',
+                  fontWeight: 700,
+                  color: '#ffffff',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                }}
+              >
+                <span>Edge Feather & Duration Trim</span>
+              </h2>
               <span
                 style={{
-                  fontSize: '12px',
+                  fontSize: '11.5px',
                   fontWeight: 600,
                   color: '#6ee7b7',
-                  background: 'rgba(16, 185, 129, 0.15)',
-                  padding: '2px 8px',
+                  background: 'rgba(16, 185, 129, 0.14)',
+                  padding: '2px 9px',
                   borderRadius: '99px',
-                  border: '1px solid rgba(16, 185, 129, 0.3)',
+                  border: '1px solid rgba(16, 185, 129, 0.32)',
                 }}
               >
                 {isAr ? 'قص مدة العرض + هوامش الشفافية' : 'Trim & Soft Margins'}
               </span>
-            </h2>
+              <span
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  color: '#c4b5fd',
+                  background: 'rgba(139, 92, 246, 0.16)',
+                  padding: '2px 9px',
+                  borderRadius: '99px',
+                  border: '1px solid rgba(139, 92, 246, 0.35)',
+                }}
+              >
+                {isAr ? `${EDGE_FEATHER_STYLE_PRESETS.length} شكل شفافية` : `${EDGE_FEATHER_STYLE_PRESETS.length} Styles`}
+              </span>
+            </div>
+            <p
+              style={{
+                margin: '3px 0 0 0',
+                fontSize: '11.5px',
+                color: '#9ca3af',
+                lineHeight: 1.4,
+              }}
+            >
+              {isAr
+                ? 'معاينة كاملة وثابتة على اليسار مع تمرير سلس للأدوات على اليمين لاختيار شكل الشفافية والقص بسهولة'
+                : 'Fixed full-stage live preview on the left with scrollable precision controls on the right'}
+            </p>
           </div>
-          <p
+
+          {/* Close Button */}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
             style={{
-              margin: '4px 0 0 0',
-              fontSize: '12px',
-              color: '#9ca3af',
-              lineHeight: 1.45,
+              flexShrink: 0,
+              width: '38px',
+              height: '32px',
+              borderRadius: '7px',
+              background: '#1e1e26',
+              border: '1px solid #30303d',
+              color: '#f87171',
+              display: 'grid',
+              placeItems: 'center',
+              cursor: 'pointer',
             }}
           >
-            {isAr
-              ? 'تحديد وقص مدة معينة من الملف لعرضها وتصديرها بدقة، مع إضافة تدرجات شفافية ناعمة حول حواف الحركة'
-              : 'Trim a specific duration of the animation or video, and apply soft gradient feathering around the edges'}
-          </p>
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
         </div>
 
-        {/* Main 2-Column Content */}
+        {/* Main Split 2-Column Body */}
         <div
-          className="mobile-stack-grid"
+          className="mobile-stack-grid ef-studio-body"
           style={{
+            flex: 1,
+            minHeight: 0,
+            overflow: 'hidden',
             display: 'grid',
-            gridTemplateColumns: 'minmax(310px, 1.25fr) minmax(320px, 1.45fr)',
-            gap: '26px',
-            alignItems: 'start',
+            gridTemplateColumns: 'minmax(400px, 1.04fr) minmax(480px, 1.26fr)',
+            gap: 0,
           }}
         >
-          {/* Left Column: Preview Stage & Background Chooser */}
+          {/* Left Column: Always-Visible Centered Preview Studio */}
           <div
+            className="ef-studio-preview"
             style={{
-              background: '#1b1b20',
-              border: '1px solid #2d2d37',
-              borderRadius: '8px',
-              minHeight: '460px',
-              padding: '20px 20px 16px',
+              background: 'radial-gradient(circle at 50% 42%, #1f1f2b 0%, #15151c 72%, #111117 100%)',
+              borderRight: '1px solid #262634',
+              minHeight: 0,
+              overflow: 'hidden',
+              padding: '20px 22px 16px',
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
               justifyContent: 'space-between',
-              gap: '16px',
+              gap: '14px',
               userSelect: 'none',
             }}
           >
@@ -1561,10 +1719,61 @@ export default function EdgeFeatherModal({
                 );
               })}
             </div>
+            {/* Live Status Summary Pill */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '8px',
+                flexWrap: 'wrap',
+                padding: '6px 12px',
+                borderRadius: '99px',
+                background: isFeatherCurrentlyActive
+                  ? 'rgba(124, 92, 255, 0.14)'
+                  : 'rgba(255, 255, 255, 0.04)',
+                border: isFeatherCurrentlyActive
+                  ? '1px solid rgba(167, 139, 250, 0.38)'
+                  : '1px solid #2a2a36',
+                fontSize: '11px',
+                color: isFeatherCurrentlyActive ? '#ddd6fe' : '#94a3b8',
+              }}
+            >
+              <span
+                style={{
+                  width: '7px',
+                  height: '7px',
+                  borderRadius: '50%',
+                  background: isFeatherCurrentlyActive ? '#a78bfa' : '#52525b',
+                  boxShadow: isFeatherCurrentlyActive ? '0 0 8px #a78bfa' : 'none',
+                }}
+              />
+              <span style={{ fontWeight: 700, color: isFeatherCurrentlyActive ? '#f5f3ff' : '#cbd5e1' }}>
+                {isAr
+                  ? EDGE_FEATHER_STYLE_PRESETS.find((p) => p.id === featherStyle)?.nameAr ?? featherStyle
+                  : EDGE_FEATHER_STYLE_PRESETS.find((p) => p.id === featherStyle)?.nameEn ?? featherStyle}
+              </span>
+              <span style={{ color: '#64748b' }}>•</span>
+              <span style={{ fontFamily: 'monospace' }}>
+                {isFeatherCurrentlyActive
+                  ? `${featherRadius}px | T:${topMargin}% B:${bottomMargin}% L:${leftMargin}% R:${rightMargin}%`
+                  : (isAr ? 'الشفافية غير مفعلة — اختر أي شكل للتطبيق الفوري' : 'Off — click any style to preview')}
+              </span>
+            </div>
           </div>
 
-          {/* Right Parameters Column — Duration Trim at Top + Edge Feather below */}
-          <div style={{ paddingTop: '2px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          {/* Right Parameters Column — Independently Scrollable with Dark-Violet Scrollbar */}
+          <div
+            className="mt-ef-scroll ef-studio-controls"
+            style={{
+              minHeight: 0,
+              overflowY: 'auto',
+              padding: '16px 20px 20px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '16px',
+            }}
+          >
             {/* 1. DURATION & TIME TRIMMING SYSTEM (Where the user's arrow points) */}
             <div
               id="efTrimDurationSection"
@@ -2322,34 +2531,91 @@ export default function EdgeFeatherModal({
                 </button>
               </div>
 
-              {/* Fog & Atmospheric Edge Style Presets (4x2 Visual Mask Cards) */}
+              {/* Fog & Atmospheric Edge Style Presets (Categorized Studio Grid) */}
               <div style={{ marginBottom: '14px' }}>
                 <div
                   style={{
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
+                    gap: '8px',
+                    flexWrap: 'wrap',
                     marginBottom: '8px',
                   }}
                 >
                   <span style={{ fontSize: '12px', fontWeight: 700, color: '#ddd6fe' }}>
-                    {isAr ? '☁️ أشكال وتأثيرات الضباب والحواف (Transparency Styles)' : '☁️ Transparency Edge Styles'}
+                    {isAr ? '☁️ أشكال وتأثيرات الشفافية والحواف' : '☁️ Transparency Edge Styles'}
                   </span>
-                  <span style={{ fontSize: '10.5px', color: '#94a3b8' }}>
+                  <span style={{ fontSize: '10.5px', color: '#a5b4fc' }}>
                     {isAr
                       ? EDGE_FEATHER_STYLE_PRESETS.find((p) => p.id === featherStyle)?.descAr
                       : EDGE_FEATHER_STYLE_PRESETS.find((p) => p.id === featherStyle)?.descEn}
                   </span>
                 </div>
 
+                {/* Category Filter Tabs */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    flexWrap: 'wrap',
+                    marginBottom: '9px',
+                  }}
+                >
+                  {(
+                    [
+                      { id: 'all', ar: `الكل (${EDGE_FEATHER_STYLE_PRESETS.length})`, en: `All (${EDGE_FEATHER_STYLE_PRESETS.length})` },
+                      {
+                        id: 'fog',
+                        ar: `ضباب ودخان (${EDGE_FEATHER_STYLE_PRESETS.filter((p) => p.category === 'fog').length})`,
+                        en: 'Fog & Mist',
+                      },
+                      {
+                        id: 'frame',
+                        ar: `إطارات وأشكال (${EDGE_FEATHER_STYLE_PRESETS.filter((p) => p.category === 'frame').length})`,
+                        en: 'Frames & Shapes',
+                      },
+                      {
+                        id: 'artistic',
+                        ar: `فنية وتموجات (${EDGE_FEATHER_STYLE_PRESETS.filter((p) => p.category === 'artistic').length})`,
+                        en: 'Artistic & Waves',
+                      },
+                    ] as const
+                  ).map((cat) => {
+                    const active = styleCategory === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        data-testid={`ef-cat-${cat.id}`}
+                        onClick={() => setStyleCategory(cat.id)}
+                        style={{
+                          padding: '4px 11px',
+                          borderRadius: '99px',
+                          fontSize: '11px',
+                          fontWeight: active ? 700 : 500,
+                          background: active ? 'rgba(124, 92, 255, 0.28)' : '#1a1a24',
+                          border: active ? '1px solid #a78bfa' : '1px solid #2d2d3d',
+                          color: active ? '#f5f3ff' : '#94a3b8',
+                          cursor: 'pointer',
+                          transition: 'all 0.15s ease',
+                        }}
+                      >
+                        {isAr ? cat.ar : cat.en}
+                      </button>
+                    );
+                  })}
+                </div>
+
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-                    gap: '7px',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(112px, 1fr))',
+                    gap: '8px',
                   }}
                 >
-                  {EDGE_FEATHER_STYLE_PRESETS.map((preset) => {
+                  {EDGE_FEATHER_STYLE_PRESETS.filter((p) => styleCategory === 'all' || p.category === styleCategory).map((preset) => {
                     const isSelected = featherStyle === preset.id;
                     const thumbUrl = miniThumbs[preset.id] || '';
                     return (
@@ -2364,15 +2630,15 @@ export default function EdgeFeatherModal({
                           flexDirection: 'column',
                           alignItems: 'center',
                           gap: '5px',
-                          padding: '6px 5px 7px',
-                          borderRadius: '8px',
+                          padding: '6px 6px 7px',
+                          borderRadius: '9px',
                           background: isSelected
-                            ? 'linear-gradient(180deg, rgba(124,92,255,0.28) 0%, rgba(109,40,217,0.18) 100%)'
-                            : '#1c1c26',
+                            ? 'linear-gradient(180deg, rgba(124,92,255,0.3) 0%, rgba(109,40,217,0.18) 100%)'
+                            : '#1b1b26',
                           border: isSelected
                             ? '1.5px solid #a78bfa'
-                            : '1px solid #2d2d3d',
-                          boxShadow: isSelected ? '0 0 12px rgba(124,92,255,0.25)' : 'none',
+                            : '1px solid #2d2d3e',
+                          boxShadow: isSelected ? '0 0 14px rgba(124,92,255,0.28)' : 'none',
                           cursor: 'pointer',
                           transition: 'all 0.15s ease',
                         }}
@@ -2380,11 +2646,11 @@ export default function EdgeFeatherModal({
                         <div
                           style={{
                             width: '100%',
-                            height: '32px',
-                            borderRadius: '5px',
+                            height: '42px',
+                            borderRadius: '6px',
                             overflow: 'hidden',
                             background: '#09090d',
-                            border: '1px solid rgba(255,255,255,0.08)',
+                            border: isSelected ? '1px solid rgba(196,181,253,0.4)' : '1px solid rgba(255,255,255,0.08)',
                           }}
                         >
                           {thumbUrl && (
@@ -2397,7 +2663,7 @@ export default function EdgeFeatherModal({
                         </div>
                         <span
                           style={{
-                            fontSize: '10.5px',
+                            fontSize: '11px',
                             fontWeight: isSelected ? 700 : 500,
                             color: isSelected ? '#ffffff' : '#cbd5e1',
                             whiteSpace: 'nowrap',
@@ -2419,7 +2685,7 @@ export default function EdgeFeatherModal({
                     display: 'grid',
                     gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
                     gap: '6px',
-                    marginTop: '9px',
+                    marginTop: '10px',
                   }}
                 >
                   {(
@@ -2436,7 +2702,7 @@ export default function EdgeFeatherModal({
                       data-testid={`ef-quick-${q.id}`}
                       onClick={() => applyQuickEdges(q.id)}
                       style={{
-                        padding: '5px 4px',
+                        padding: '6px 4px',
                         borderRadius: '6px',
                         background: '#20202c',
                         border: '1px solid #323244',
@@ -2450,6 +2716,55 @@ export default function EdgeFeatherModal({
                       {isAr ? q.ar : q.en}
                     </button>
                   ))}
+                </div>
+
+                {/* Quick Transparency Strength Presets */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '8px',
+                    marginTop: '8px',
+                    padding: '6px 8px',
+                    borderRadius: '8px',
+                    background: 'rgba(139, 92, 246, 0.06)',
+                    border: '1px solid rgba(139, 92, 246, 0.18)',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#c4b5fd' }}>
+                    {isAr ? 'قوة الشفافية السريعة:' : 'Quick Opacity Fade:'}
+                  </span>
+                  <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
+                    {(
+                      [
+                        { id: 'soft', ar: 'خفيف', en: 'Light' },
+                        { id: 'medium', ar: 'متوسط', en: 'Medium' },
+                        { id: 'strong', ar: 'قوي', en: 'Strong' },
+                        { id: 'deep', ar: 'عميق جداً', en: 'Deep' },
+                      ] as const
+                    ).map((lv) => (
+                      <button
+                        key={lv.id}
+                        type="button"
+                        data-testid={`ef-strength-${lv.id}`}
+                        onClick={() => applyStrengthPreset(lv.id)}
+                        style={{
+                          padding: '3px 10px',
+                          borderRadius: '6px',
+                          background: '#221f35',
+                          border: '1px solid rgba(167, 139, 250, 0.35)',
+                          color: '#ede9fe',
+                          fontSize: '10.5px',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {isAr ? lv.ar : lv.en}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 
@@ -2616,13 +2931,19 @@ export default function EdgeFeatherModal({
                 </div>
               )}
 
-              {/* 4 Margin Inputs */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {/* 4 Margin Inputs in compact 2×2 studio grid */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                  gap: '10px 14px',
+                }}
+              >
                 {[
-                  { label: isAr ? 'الهامش العلوي (Top Margin)' : 'Top Margin', val: topMargin, side: 'top' as const, id: 'efTopMargin' },
-                  { label: isAr ? 'الهامش السفلي (Bottom Margin)' : 'Bottom Margin', val: bottomMargin, side: 'bottom' as const, id: 'efBottomMargin' },
-                  { label: isAr ? 'الهامش الأيسر (Left Margin)' : 'Left Margin', val: leftMargin, side: 'left' as const, id: 'efLeftMargin' },
-                  { label: isAr ? 'الهامش الأيمن (Right Margin)' : 'Right Margin', val: rightMargin, side: 'right' as const, id: 'efRightMargin' },
+                  { label: isAr ? 'الهامش العلوي' : 'Top Margin', val: topMargin, side: 'top' as const, id: 'efTopMargin' },
+                  { label: isAr ? 'الهامش السفلي' : 'Bottom Margin', val: bottomMargin, side: 'bottom' as const, id: 'efBottomMargin' },
+                  { label: isAr ? 'الهامش الأيسر' : 'Left Margin', val: leftMargin, side: 'left' as const, id: 'efLeftMargin' },
+                  { label: isAr ? 'الهامش الأيمن' : 'Right Margin', val: rightMargin, side: 'right' as const, id: 'efRightMargin' },
                 ].map((item) => (
                   <div
                     key={item.id}
@@ -2630,19 +2951,25 @@ export default function EdgeFeatherModal({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
+                      gap: '8px',
+                      padding: '6px 10px',
+                      background: '#181822',
+                      border: '1px solid #282838',
+                      borderRadius: '7px',
                     }}
                   >
                     <label
                       htmlFor={item.id}
                       style={{
-                        fontSize: '13px',
+                        fontSize: '12px',
                         color: '#cbd5e1',
                         fontWeight: 500,
+                        whiteSpace: 'nowrap',
                       }}
                     >
                       {item.label}
                     </label>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
                       <input
                         id={item.id}
                         type="number"
@@ -2651,19 +2978,19 @@ export default function EdgeFeatherModal({
                         value={item.val}
                         onChange={(e) => updateMarginValue(item.side, Number(e.target.value))}
                         style={{
-                          width: '66px',
-                          height: '32px',
-                          background: '#1c1c22',
+                          width: '56px',
+                          height: '29px',
+                          background: '#121218',
                           border: '1px solid #353542',
                           borderRadius: '6px',
                           color: '#ffffff',
                           textAlign: 'center',
-                          fontSize: '13px',
+                          fontSize: '12.5px',
                           fontFamily: 'monospace',
                           outline: 'none',
                         }}
                       />
-                      <span style={{ fontSize: '13px', color: '#9ca3af', width: '14px' }}>%</span>
+                      <span style={{ fontSize: '12px', color: '#9ca3af' }}>%</span>
                     </div>
                   </div>
                 ))}
@@ -2743,87 +3070,134 @@ export default function EdgeFeatherModal({
                 />
               </div>
             </div>
+          </div>
+        </div>
 
-            <div
-              style={{
-                height: '1px',
-                background: '#262630',
-                margin: '8px 0 0',
-              }}
-            />
+        {/* Fixed Sticky Studio Footer — Always Visible */}
+        <div
+          style={{
+            flexShrink: 0,
+            borderTop: '1px solid #262634',
+            background: '#101016',
+            padding: '11px 22px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '8px',
+          }}
+        >
+          {/* Compact Info notice about baking transparency */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '6px 11px',
+              background: 'rgba(139, 92, 246, 0.08)',
+              border: '1px solid rgba(139, 92, 246, 0.24)',
+              borderRadius: '7px',
+              fontSize: '11.5px',
+              color: '#ddd6fe',
+              lineHeight: 1.4,
+            }}
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              style={{ flexShrink: 0, color: '#a78bfa' }}
+            >
+              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+              <polyline points="17 21 17 13 7 13 7 21" />
+              <polyline points="7 3 7 8 15 8" />
+            </svg>
+            <span>
+              {isAr
+                ? 'عند النقر على "حفظ وتثبيت الشفافية"، يتم دمج تدرج الشفافية مباشرة داخل بكسلات طبقات الصور الأساسية لتثبيتها عند التحريك أو التصدير.'
+                : 'Baking transparency embeds the gradient directly into primary layer image pixels so shifting preserves the shape on export.'}
+            </span>
+          </div>
 
-            {/* Info notice about baking transparency */}
-            <div
+          {/* Footer Action Buttons */}
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '12px',
+              flexWrap: 'wrap',
+            }}
+          >
+            <button
+              type="button"
+              id="efCancelBtn"
+              onClick={onClose}
+              disabled={isBaking}
               style={{
-                display: 'flex',
+                padding: '9px 18px',
+                borderRadius: '7px',
+                background: '#1c1c24',
+                border: '1px solid #383845',
+                color: '#e4e4e7',
+                fontSize: '13px',
+                fontWeight: 500,
+                cursor: isBaking ? 'not-allowed' : 'pointer',
+                display: 'inline-flex',
                 alignItems: 'center',
-                gap: '8px',
-                padding: '9px 12px',
-                background: 'rgba(139, 92, 246, 0.1)',
-                border: '1px solid rgba(139, 92, 246, 0.28)',
-                borderRadius: '8px',
-                fontSize: '12px',
-                color: '#ddd6fe',
-                margin: '10px 0 6px',
-                lineHeight: 1.5,
+                gap: '6px',
+                opacity: isBaking ? 0.6 : 1,
               }}
             >
               <svg
-                width="16"
-                height="16"
+                width="12"
+                height="12"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="2.2"
+                strokeWidth="2.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                style={{ flexShrink: 0, color: '#a78bfa' }}
               >
-                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
-                <polyline points="17 21 17 13 7 13 7 21" />
-                <polyline points="7 3 7 8 15 8" />
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
               </svg>
-              <span>
-                {isAr
-                  ? '💡 عند النقر على "حفظ وتثبيت الشفافية"، يتم دمج تدرج الشفافية مباشرة داخل بكسلات طبقات الصور الأساسية؛ بحيث عند تحريك المشروع للأعلى أو للأسفل في قائمة تحريك المشروع، تظل الشفافية ثابتة على التصميم تماماً دون أي تشوه عند التصدير.'
-                  : '💡 Baking transparency embeds the gradient directly into the primary image layer pixels, so shifting the design up/down preserves the shape perfectly upon export.'}
-              </span>
-            </div>
+              <span>{isAr ? 'إلغاء' : 'Cancel'}</span>
+            </button>
 
-            {/* Footer Action Buttons */}
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: '12px',
-                flexWrap: 'wrap',
-                marginTop: '6px',
-              }}
-            >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
               <button
                 type="button"
-                id="efCancelBtn"
-                onClick={onClose}
+                id="efBakeBtn"
+                onClick={handleBakeTransparency}
                 disabled={isBaking}
+                title={
+                  isAr
+                    ? 'تثبيت وحفظ تدرج الشفافية مباشرة داخل طبقات الصور الأساسية للمشروع'
+                    : 'Bake transparency directly into primary layer image pixels'
+                }
                 style={{
                   padding: '9px 18px',
                   borderRadius: '7px',
-                  background: '#1c1c22',
-                  border: '1px solid #383845',
-                  color: '#e4e4e7',
+                  background: 'linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%)',
+                  border: '1px solid #a78bfa',
+                  color: '#ffffff',
                   fontSize: '13px',
-                  fontWeight: 500,
-                  cursor: isBaking ? 'not-allowed' : 'pointer',
+                  fontWeight: 700,
+                  cursor: isBaking ? 'wait' : 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '6px',
-                  opacity: isBaking ? 0.6 : 1,
+                  gap: '7px',
+                  boxShadow: '0 4px 14px rgba(139, 92, 246, 0.35)',
+                  opacity: isBaking ? 0.75 : 1,
                 }}
               >
                 <svg
-                  width="12"
-                  height="12"
+                  width="14"
+                  height="14"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -2831,98 +3205,54 @@ export default function EdgeFeatherModal({
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 >
-                  <line x1="18" y1="6" x2="6" y2="18" />
-                  <line x1="6" y1="6" x2="18" y2="18" />
+                  <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+                  <polyline points="17 21 17 13 7 13 7 21" />
+                  <polyline points="7 3 7 8 15 8" />
                 </svg>
-                <span>{isAr ? 'إلغاء' : 'Cancel'}</span>
+                <span>
+                  {isBaking
+                    ? (isAr ? 'جارٍ الحفظ في الطبقات...' : 'Baking into layers...')
+                    : (isAr
+                        ? 'حفظ وتثبيت الشفافية في طبقات الصور الأساسية'
+                        : 'Bake into Primary Layer Images')}
+                </span>
               </button>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <button
-                  type="button"
-                  id="efBakeBtn"
-                  onClick={handleBakeTransparency}
-                  disabled={isBaking}
-                  title={
-                    isAr
-                      ? 'تثبيت وحفظ تدرج الشفافية مباشرة داخل طبقات الصور الأساسية للمشروع'
-                      : 'Bake transparency directly into primary layer image pixels'
-                  }
-                  style={{
-                    padding: '9px 20px',
-                    borderRadius: '7px',
-                    background: 'linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%)',
-                    border: '1px solid #a78bfa',
-                    color: '#ffffff',
-                    fontSize: '13.5px',
-                    fontWeight: 700,
-                    cursor: isBaking ? 'wait' : 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '7px',
-                    boxShadow: '0 4px 14px rgba(139, 92, 246, 0.35)',
-                    opacity: isBaking ? 0.75 : 1,
-                  }}
+              <button
+                type="button"
+                id="efApplyBtn"
+                onClick={handleApplyClick}
+                disabled={isBaking}
+                style={{
+                  padding: '9px 20px',
+                  borderRadius: '7px',
+                  background: 'linear-gradient(135deg, #7c5cff 0%, #4f46e5 100%)',
+                  border: '1px solid #a78bfa',
+                  color: '#ffffff',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: isBaking ? 'wait' : 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '7px',
+                  boxShadow: '0 4px 14px rgba(124, 92, 255, 0.35)',
+                  opacity: isBaking ? 0.75 : 1,
+                }}
+              >
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
                 >
-                  <svg
-                    width="14"
-                    height="14"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
-                    <polyline points="17 21 17 13 7 13 7 21" />
-                    <polyline points="7 3 7 8 15 8" />
-                  </svg>
-                  <span>
-                    {isBaking
-                      ? (isAr ? 'جارٍ الحفظ في الطبقات...' : 'Baking into layers...')
-                      : (isAr
-                          ? '💾 حفظ وتثبيت الشفافية في طبقات الصور الأساسية'
-                          : '💾 Bake into Primary Layer Images')}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  id="efApplyBtn"
-                  onClick={handleApplyClick}
-                  disabled={isBaking}
-                  style={{
-                    padding: '9px 20px',
-                    borderRadius: '7px',
-                    background: 'linear-gradient(135deg, #7c5cff 0%, #4f46e5 100%)',
-                    border: '1px solid #a78bfa',
-                    color: '#ffffff',
-                    fontSize: '13.5px',
-                    fontWeight: 700,
-                    cursor: isBaking ? 'wait' : 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '7px',
-                    boxShadow: '0 4px 14px rgba(124, 92, 255, 0.35)',
-                    opacity: isBaking ? 0.75 : 1,
-                  }}
-                >
-                  <svg
-                    width="14"
-                    height="14"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.8"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <polyline points="20 6 9 17 4 12" />
-                  </svg>
-                  <span>{isAr ? 'تطبيق وقص العرض' : 'Apply Settings'}</span>
-                </button>
-              </div>
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+                <span>{isAr ? 'تطبيق وقص العرض' : 'Apply Settings'}</span>
+              </button>
             </div>
           </div>
         </div>
